@@ -57,9 +57,21 @@ _LLM_SCHEMA: dict[str, Any] = {
 }
 
 
-def proposed_features(profile: DatasetProfile, target: str | None) -> list[str]:
-    """Columns the system proposes as inputs: usable features minus the target."""
-    return [c for c in profile.feature_schema.usable_features() if c != target]
+def proposed_features(
+    profile: DatasetProfile, target: str | None, task: str | None = None
+) -> list[str]:
+    """Columns the system proposes as inputs: usable features minus the target.
+
+    For clustering, label-like columns (``class``, ``target``, ...) are left out too,
+    unless that would leave nothing to cluster.
+    """
+    usable = [c for c in profile.feature_schema.usable_features() if c != target]
+    if task == "unsupervised":
+        labels = set(intent.label_like_columns(profile))
+        kept = [c for c in usable if c not in labels]
+        if kept:
+            return kept
+    return usable
 
 
 def _llm_prompt(question: str, profile: DatasetProfile) -> str:
@@ -120,6 +132,30 @@ def _ask_llm(
     return PlanProposal(plan=plan, notes=[note], source="llm")
 
 
+def _clustering_proposal(
+    question: str, profile: DatasetProfile, named: str | None, seed: int
+) -> PlanProposal:
+    """A clustering plan that leaves label-like columns (and a column the question named)
+    out of the features, and says which ones."""
+    features = proposed_features(profile, None, "unsupervised")
+    if named in features and len(features) > 1:
+        features = [c for c in features if c != named]
+    usable = profile.feature_schema.usable_features()
+    left_out = [c for c in profile.columns if c in usable and c not in features]
+    plan = _make_plan("unsupervised", None, question, "rules", seed)
+    notes: list[str] = []
+    if left_out:
+        plan = plan.model_copy(update={"features": features})
+        names = ", ".join(f"'{c}'" for c in left_out)
+        notes.append(
+            f"Left out of the clustering: {names}. "
+            + ("It looks" if len(left_out) == 1 else "They look")
+            + " like a label, and clustering on the answer would make the groups echo it. "
+            "Add it back under Input columns if you want it included."
+        )
+    return PlanProposal(plan=plan, notes=notes, source="rules")
+
+
 def interpret_question(
     question: str, profile: DatasetProfile, llm: LLMClient | None = None
 ) -> PlanProposal:
@@ -134,20 +170,10 @@ def interpret_question(
         )
 
     it = intent.recognise(question, profile)
-    notes: list[str] = []
 
     # Unsupervised and statistics need no target.
     if it.modality == "unsupervised":
-        if it.target:
-            notes.append(
-                f"'{it.target}' will be left out of the clustering features "
-                "if it is the label you want to compare against."
-            )
-        return PlanProposal(
-            plan=_make_plan("unsupervised", None, question, "rules", seed),
-            notes=notes,
-            source="rules",
-        )
+        return _clustering_proposal(question, profile, it.target, seed)
     if it.modality == "statistics":
         return PlanProposal(
             plan=_make_plan("statistics", None, question, "rules", seed), source="rules"

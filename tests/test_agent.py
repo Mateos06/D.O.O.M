@@ -198,3 +198,49 @@ def test_anthropic_adapter_errors(kwargs):
     client, _ = _fake_anthropic(**kwargs)
     with pytest.raises(LLMError):
         AnthropicClient(client=client).complete_json("s", "u", {})
+
+
+# --- Clustering leaves label-like columns out (regression: `class` was clustered) -----------
+
+
+def test_label_like_columns_match_whole_words_only(wine_profile, customers_profile):
+    assert intent.label_like_columns(wine_profile) == ["class"]
+    # "churned" and "plan" are not label words; "y" must not match words like "year".
+    assert intent.label_like_columns(customers_profile) == []
+
+
+def test_clustering_plan_leaves_out_the_label_column(wine_profile):
+    proposal = interpret_question("Are there natural groups of wines?", wine_profile)
+    plan = proposal.plan
+    assert plan.task == "unsupervised" and plan.target is None
+    assert plan.features is not None and "class" not in plan.features
+    assert len(plan.features) == 13
+    assert any("'class'" in note for note in proposal.notes)
+    assert proposal.ready_to_confirm
+
+
+def test_clustering_plan_leaves_out_a_column_the_question_names(customers_profile):
+    proposal = interpret_question("Segment our customers by monthly_spend", customers_profile)
+    assert proposal.plan.task == "unsupervised"
+    assert "monthly_spend" not in proposal.plan.features
+    assert any("'monthly_spend'" in note for note in proposal.notes)
+
+
+def test_clustering_plan_without_labels_keeps_all_features(customers_profile):
+    proposal = interpret_question("Segment our customers", customers_profile)
+    assert proposal.plan.features is None
+    assert proposal.notes == []
+
+
+def test_proposed_features_for_clustering(wine_profile):
+    assert "class" in proposed_features(wine_profile, None)
+    assert "class" not in proposed_features(wine_profile, None, "unsupervised")
+
+
+def test_proposed_features_keeps_labels_if_nothing_else_is_left():
+    import pandas as pd
+
+    from tests.conftest import make_profile
+
+    profile = make_profile(pd.DataFrame({"label": [1, 2, 3], "target": [3, 1, 2]}))
+    assert proposed_features(profile, None, "unsupervised") == ["label", "target"]

@@ -86,3 +86,17 @@ def test_simulator_and_report_with_trained_model(wine_df, wine_profile, wine_cla
     at.switch_page("pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert any("0.950" in m.value for m in at.markdown)
+
+
+def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("pages/06_assistant.py").run()
+    at.text_area(key="question").input("Are there natural groups of wines?")
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    assert at.selectbox(key="plan_task").value == "unsupervised"
+    features = next(m for m in at.multiselect if m.label == "Input columns").value
+    assert "class" not in features and len(features) == 13
