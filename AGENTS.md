@@ -41,7 +41,10 @@ This file tells **any** AI coding agent how to work in this repository: Claude C
 6. **Internal docs stay internal.** Never copy KB content into committed files, PRs, issues, public docs or outside services beyond what the task needs. Never stage or commit anything under `internal/`.
 7. **Raw data stays local.** Send the LLM metadata and aggregated results only, never raw rows, unless the user has explicitly opted in.
 8. **No secrets in Git.** Keys go only in `.env` (git-ignored) or the environment. Do not print keys in logs or error messages.
-9. **No UI logic in engines, no engine logic in UI.** `pages/*` call functions in `doom/*`. `doom/*` never imports `streamlit`.
+9. **No UI logic in engines, no engine logic in UI. Keep pages thin.** `doom/*` never imports `streamlit`. A page only shows widgets, collects input, calls **one** `doom/*` function per user action and displays what it returns. Calculations, checks, validation, model calls and decisions go in `doom/*`, never in a page.
+   - Test: if a line would still be needed with a different front end, it belongs in `doom/*`. Display formatting, layout and chart styling can stay in the page.
+   - Results that cross into a page are Pydantic models from `doom/contracts.py`, so they serialise to JSON. Build charts from those result objects, not from data the page computes.
+   - Don't use Streamlit-only components or workarounds for anything a user relies on.
 10. **Determinism.** Every random operation takes `random_state` from the `TaskPlan` (default `42`).
 11. **Stay in scope.** Deep learning, time series, RAG, vector DBs, auth and multi-agent systems are out of MVP scope (see KB §2). Don't add them, or their dependencies.
 
