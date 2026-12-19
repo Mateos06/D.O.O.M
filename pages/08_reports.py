@@ -7,7 +7,7 @@ import streamlit as st
 from doom.agent.explanations import explain, polish
 from doom.contracts import DoomValidationError
 from doom.reporting.generator import generate_report
-from ui import state
+from ui import nav, state
 from ui.common import need_dataset, show_error
 
 st.title("Reports")
@@ -17,7 +17,7 @@ if not need_dataset():
 analysis = state.get("analysis")
 if analysis is None:
     st.info("Run an analysis first.")
-    st.page_link("pages/06_assistant.py", label="Go to Assistant", icon=":material/chat:")
+    nav.link("assistant", "Go to Assistant")
     st.stop()
 
 llm, _ = state.llm()
