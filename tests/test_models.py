@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import load_wine
+from sklearn.model_selection import train_test_split
 from streamlit.testing.v1 import AppTest
 
 from doom.agent.orchestrator import execute_plan
@@ -100,7 +101,16 @@ def test_baseline_always_included_and_identical_cv_splits(monkeypatch):
         calls.append(
             (X_train.index.tolist(), [(train.tolist(), test.tolist()) for train, test in cv])
         )
-        return real_cross_validate(pipeline, X_train, y_train, cv=cv, **kwargs)
+        assert not hasattr(pipeline.named_steps["preprocessor"], "transformers_")
+        scores = real_cross_validate(
+            pipeline, X_train, y_train, cv=cv, return_estimator=True, **kwargs
+        )
+        for fitted, (train, _) in zip(scores["estimator"], cv, strict=True):
+            numeric = fitted.named_steps["preprocessor"].named_transformers_["numeric"]
+            assert (
+                numeric.named_steps["imputer"].statistics_[0] == X_train.iloc[train]["x"].median()
+            )
+        return scores
 
     monkeypatch.setattr(experiment, "cross_validate", record_cv)
     result = run_experiment(df, plan)
@@ -156,15 +166,18 @@ def test_feature_metadata_uses_training_columns():
             "target": [0, 1, 0, 1, 0, 1, 0, 1],
         }
     )
-    result = run_experiment(
-        df,
-        TaskPlan(task="classification", target="target", cv_folds=2),
+    plan = TaskPlan(task="classification", target="target", cv_folds=2)
+    train, holdout = train_test_split(
+        df.index, stratify=df["target"], test_size=plan.test_size, random_state=plan.random_state
     )
+    df.loc[holdout, "age"] = 1000
+    df.loc[holdout, "segment"] = "holdout-only"
+    result = run_experiment(df, plan)
 
     assert "customer_id" not in result.feature_names
     assert "target" not in result.feature_names
-    assert "age" in result.feature_ranges
-    assert "segment" in result.feature_categories
+    assert result.feature_ranges["age"] == (df.loc[train, "age"].min(), df.loc[train, "age"].max())
+    assert set(result.feature_categories["segment"]) == set(df.loc[train, "segment"])
 
 
 def test_boolean_feature_and_plan_seed():
@@ -271,11 +284,11 @@ def test_wine_clustering_matches_benchmark(wine_df):
 
 def test_clustering_excludes_ids_and_profiles_original_units():
     df = pd.DataFrame(
-        {"customer_id": [1, 2, 3, 4], "x": [1, 1, 9, 9], "y": [2, 2, 8, 8]},
+        {"ID record": [1, 2, 3, 4], "x": [1, 1, 9, 9], "y": [2, 2, 8, 8]},
         index=[4, 3, 2, 1],
     )
     plan = TaskPlan(
-        task="unsupervised", k_range=(2, 3), features=["customer_id", "x", "y"], random_state=7
+        task="unsupervised", k_range=(2, 3), features=["ID record", "x", "y"], random_state=7
     )
 
     result = run_clustering(df, plan)

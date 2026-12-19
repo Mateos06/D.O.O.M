@@ -6,12 +6,18 @@ import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
-from sklearn.impute import SimpleImputer
 from sklearn.metrics import silhouette_score
-from sklearn.preprocessing import StandardScaler
 
-from doom.contracts import ClusteringResult, DoomValidationError, RunMetadata, TaskPlan
-from doom.ml.experiment import _dataset_hash, _is_id_like, _package_versions
+from doom.contracts import (
+    ClusteringResult,
+    DoomValidationError,
+    FeatureSchema,
+    PreprocessSettings,
+    RunMetadata,
+    TaskPlan,
+)
+from doom.data import build_preprocessor, profile_dataset
+from doom.ml.experiment import _package_versions
 
 
 def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
@@ -42,20 +48,10 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
             "The feature list is invalid.", "Choose distinct existing columns."
         )
 
-    features = []
-    excluded = []
-    for name in requested:
-        series = df[name]
-        if (
-            name == plan.target
-            or _is_id_like(name)
-            or not pd.api.types.is_numeric_dtype(series)
-            or pd.api.types.is_bool_dtype(series)
-            or series.nunique(dropna=True) < 2
-        ):
-            excluded.append(name)
-        else:
-            features.append(name)
+    profile = profile_dataset(df)
+    numeric = set(profile.feature_schema.numeric)
+    features = [name for name in requested if name in numeric and name != plan.target]
+    excluded = [name for name in requested if name not in features]
     if len(features) < 2:
         raise DoomValidationError(
             "Clustering needs at least two varying numeric features for the PCA view.",
@@ -65,7 +61,8 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
     inputs = df[features]
     if np.isinf(inputs.to_numpy(dtype=float)).any():
         raise DoomValidationError("A clustering feature contains infinity.", "Use finite values.")
-    scaled = StandardScaler().fit_transform(SimpleImputer(strategy="median").fit_transform(inputs))
+    settings = PreprocessSettings()
+    scaled = build_preprocessor(FeatureSchema(numeric=features), settings).fit_transform(inputs)
     distinct = len(np.unique(scaled, axis=0))
     warnings = []
     if excluded:
@@ -113,11 +110,11 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
         features_used=features,
         warnings=warnings,
         run_metadata=RunMetadata(
-            dataset_hash=_dataset_hash(df),
+            dataset_hash=profile.dataset_hash,
             random_state=plan.random_state,
             model_params={"kmeans": {"n_init": 10, "random_state": plan.random_state}},
             preprocessing={
-                "impute": "median",
+                "impute": settings.numeric_impute,
                 "scaler": "standard",
                 "pca_projection_dimensions": 2,
             },

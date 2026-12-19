@@ -10,9 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
-from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier, DummyRegressor
-from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -26,7 +24,6 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import KFold, StratifiedKFold, cross_validate, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.utils.multiclass import type_of_target
 
@@ -42,6 +39,7 @@ from doom.contracts import (
     RunMetadata,
     TaskPlan,
 )
+from doom.data import build_preprocessor
 
 _CLASSIFICATION_METRICS = {
     "macro_f1": lambda y, pred: f1_score(y, pred, average="macro", zero_division=0),
@@ -107,52 +105,6 @@ def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[
     categorical = [column for column in categorical if column not in datetime]
     usable = [column for column in features if column not in datetime]
     return usable, numeric, categorical
-
-
-def _normalize_categories(frame: pd.DataFrame) -> pd.DataFrame:
-    values = frame.astype("string").astype(object)
-    return values.where(frame.notna(), np.nan)
-
-
-def _temporary_preprocessor(
-    feature_schema: FeatureSchema, settings: PreprocessSettings
-) -> ColumnTransformer:
-    """Isolated temporary preprocessor until D-05 replaces it."""
-    transformers: list[tuple[str, Pipeline, list[str]]] = []
-    if feature_schema.numeric:
-        numeric_steps = [
-            ("impute", SimpleImputer(strategy=settings.numeric_impute, keep_empty_features=True))
-        ]
-        if settings.scale:
-            numeric_steps.append(("scale", StandardScaler()))
-        transformers.append(("numeric", Pipeline(numeric_steps), feature_schema.numeric))
-    categorical_features = [*feature_schema.categorical, *feature_schema.boolean]
-    if categorical_features:
-        imputer = (
-            SimpleImputer(strategy="constant", fill_value="missing", keep_empty_features=True)
-            if settings.categorical_impute == "missing"
-            else SimpleImputer(strategy="most_frequent", keep_empty_features=True)
-        )
-        categorical = Pipeline(
-            [
-                (
-                    "normalize",
-                    FunctionTransformer(_normalize_categories, feature_names_out="one-to-one"),
-                ),
-                ("impute", imputer),
-                (
-                    "encode",
-                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-                ),
-            ]
-        )
-        transformers.append(("categorical", categorical, categorical_features))
-    if not transformers:
-        raise _validation(
-            "No usable input features remain.",
-            "Choose at least one numeric or categorical feature other than the target.",
-        )
-    return ColumnTransformer(transformers=transformers)
 
 
 def _classification_candidate(
@@ -427,7 +379,7 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
     scorer = cv_scorer[plan.task][metric]
     schema = FeatureSchema(numeric=numeric_features, categorical=categorical_features)
     settings = PreprocessSettings(categorical_impute="most_frequent")
-    preprocessor = _temporary_preprocessor(schema, settings)
+    preprocessor = build_preprocessor(schema, settings)
     baseline_name = BASELINES[plan.task]
     baseline = Pipeline([("preprocessor", preprocessor), ("model", baseline_estimator)])
     leaderboard = [

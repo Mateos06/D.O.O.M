@@ -1,6 +1,6 @@
 # Model Intelligence benchmarks
 
-These results use the public D.O.O.M. engines with the current stand-in supervised preprocessor. Rerun the notebook after [D-05](https://github.com/Mateos06/D.O.O.M/issues/15) is integrated before signing off on the final results.
+These results were reproduced after integrating the shared [D-05 preprocessor](https://github.com/Mateos06/D.O.O.M/issues/15) into the supervised and clustering engines.
 
 ## Reproduce the run
 
