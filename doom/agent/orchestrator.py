@@ -1,0 +1,176 @@
+"""Run a confirmed TaskPlan by calling allow-listed engine functions only.
+
+No plan source (user, rules or LLM) can name a function to call: the task type picks
+the engine from ``ENGINES``, a fixed table. Engines are imported lazily, so the app
+still runs while a teammate's engine is not built yet; the user then gets a clear
+"not available yet" message instead of a crash.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable
+from typing import Any
+
+import pandas as pd
+
+from doom.contracts import (
+    SUPERVISED_TASKS,
+    AnalysisResult,
+    ClusteringResult,
+    DatasetProfile,
+    DoomValidationError,
+    ExperimentResult,
+    StatisticsResult,
+    TaskPlan,
+)
+
+#: The allow-list. task -> (dotted path, owner issue). Nothing else is ever called.
+ENGINES: dict[str, tuple[str, str]] = {
+    "statistics": ("doom.data:run_statistics", "D-04"),
+    "classification": ("doom.ml:run_experiment", "M-03"),
+    "regression": ("doom.ml:run_experiment", "M-03"),
+    "unsupervised": ("doom.ml:run_clustering", "M-06"),
+}
+_EXPECTED: dict[str, type] = {
+    "statistics": StatisticsResult,
+    "classification": ExperimentResult,
+    "regression": ExperimentResult,
+    "unsupervised": ClusteringResult,
+}
+
+Engine = Callable[[pd.DataFrame, TaskPlan], Any]
+
+_STANDARD_LIMITATIONS: dict[str, list[str]] = {
+    "classification": [
+        "Scores come from one held-out test set; a different split would give somewhat "
+        "different numbers.",
+        "Feature importance shows association with the prediction, not cause and effect.",
+        "Predicted probabilities are not calibrated; don't read them as exact risks.",
+    ],
+    "regression": [
+        "Scores come from one held-out test set; a different split would give somewhat "
+        "different numbers.",
+        "Feature importance shows association with the prediction, not cause and effect.",
+        "Predictions outside the range of the training data are unreliable.",
+    ],
+    "unsupervised": [
+        "Clusters describe structure in this data; they are not ground-truth categories.",
+        "Silhouette scores are only comparable within the same features and scaling.",
+    ],
+    "statistics": [
+        "Correlation measures association, not causation.",
+    ],
+}
+
+
+def resolve_engine(task: str) -> Engine:
+    """Import the allow-listed engine for ``task``, or raise DoomValidationError."""
+    if task not in ENGINES:
+        raise DoomValidationError(
+            f"Unknown analysis type {task!r}.",
+            "Choose statistics, classification, regression or unsupervised.",
+        )
+    path, issue = ENGINES[task]
+    module_name, func_name = path.split(":")
+    try:
+        module = importlib.import_module(module_name)
+        func = getattr(module, func_name)
+    except (ImportError, AttributeError) as exc:
+        raise DoomValidationError(
+            f"The {task} engine isn't available yet.",
+            f"It is being built under issue {issue}. Try another analysis for now.",
+        ) from exc
+    return func
+
+
+def validate_plan(df: pd.DataFrame, plan: TaskPlan, profile: DatasetProfile) -> None:
+    """Check the plan against the actual data before anything runs."""
+    if not plan.confirmed:
+        raise DoomValidationError(
+            "This plan hasn't been confirmed.",
+            "Review the plan and press Confirm before running it.",
+        )
+    if df is None or df.empty:
+        raise DoomValidationError("There is no data to analyse.", "Upload a CSV first.")
+    if list(df.columns) != list(profile.columns):
+        raise DoomValidationError(
+            "The dataset changed after it was profiled.",
+            "Reload the dataset and confirm the plan again.",
+        )
+    cols = set(df.columns)
+    if plan.target is not None and plan.target not in cols:
+        raise DoomValidationError(
+            f"Column {plan.target!r} doesn't exist in this dataset.",
+            "Pick the target from the list of columns.",
+        )
+    if plan.features is not None:
+        missing = [f for f in plan.features if f not in cols]
+        if missing:
+            raise DoomValidationError(
+                f"Unknown feature columns: {', '.join(missing)}.",
+                "Pick features from the list of columns.",
+            )
+        if not plan.features:
+            raise DoomValidationError(
+                "No feature columns were selected.", "Select at least one input column."
+            )
+    if plan.task in SUPERVISED_TASKS:
+        n_target = int(df[plan.target].notna().sum())
+        if n_target < 10:
+            raise DoomValidationError(
+                f"Only {n_target} rows have a value for {plan.target!r}.",
+                "A supervised model needs at least 10 labelled rows.",
+            )
+
+
+def execute_plan(
+    df: pd.DataFrame,
+    confirmed_plan: TaskPlan,
+    profile: DatasetProfile,
+    engines: dict[str, Engine] | None = None,
+) -> AnalysisResult:
+    """Run the plan and wrap the outcome. Never raises for user-fixable problems.
+
+    ``engines`` replaces the allow-list lookup; it exists for tests only.
+    """
+    plan = confirmed_plan
+    base = {"task": plan.task, "profile": profile, "plan": plan}
+    try:
+        validate_plan(df, plan, profile)
+        engine = engines[plan.task] if engines is not None else resolve_engine(plan.task)
+        result = engine(df, plan)
+    except DoomValidationError as exc:
+        return AnalysisResult(**base, status="error", error=exc.message, error_hint=exc.hint)
+    except Exception as exc:  # an engine bug must not crash the app
+        return AnalysisResult(
+            **base,
+            status="error",
+            error=f"The {plan.task} analysis failed: {type(exc).__name__}: {exc}",
+            error_hint="This is probably a bug, not a problem with your data. Please report it.",
+        )
+
+    expected = _EXPECTED[plan.task]
+    if not isinstance(result, expected):
+        return AnalysisResult(
+            **base,
+            status="error",
+            error=f"The {plan.task} engine returned {type(result).__name__}, "
+            f"expected {expected.__name__}.",
+            error_hint="This is a bug in the engine, not in your data. Please report it.",
+        )
+
+    limitations = list(_STANDARD_LIMITATIONS.get(plan.task, []))
+    warnings = [*profile.warnings, *getattr(result, "warnings", [])]
+    if isinstance(result, ExperimentResult) and not result.beats_baseline():
+        limitations.insert(
+            0,
+            "The selected model did not beat the baseline on the test set. "
+            "Its predictions are no more useful than the trivial guess.",
+        )
+    status = (
+        "warning"
+        if warnings or (isinstance(result, ExperimentResult) and not result.beats_baseline())
+        else "ok"
+    )
+    return AnalysisResult(**base, results=result, limitations=limitations, status=status)

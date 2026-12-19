@@ -1,0 +1,172 @@
+"""Assistant page: question -> draft plan -> user confirmation -> run (owner: Blevis, A-04).
+
+The confirmation form doubles as the manual task selector, so the page works with no LLM.
+"""
+
+import streamlit as st
+from pydantic import ValidationError
+
+from doom.agent.explanations import explain, metric_name, model_name
+from doom.agent.orchestrator import execute_plan
+from doom.agent.planner import PlanProposal, interpret_question, proposed_features
+from doom.config import get_settings
+from doom.contracts import METRICS, MODELS, TaskPlan
+from ui import state
+from ui.common import need_dataset
+
+st.title("Assistant")
+if not need_dataset():
+    st.stop()
+
+df = state.get("df")
+profile = state.get("profile")
+settings = get_settings()
+llm, _ = state.llm()
+
+TASK_LABELS = {
+    "statistics": "Describe the data (statistics)",
+    "classification": "Predict a category (classification)",
+    "regression": "Predict a number (regression)",
+    "unsupervised": "Find groups (clustering)",
+}
+
+# --- 1. Question ------------------------------------------------------------------------
+with st.form("ask"):
+    question = st.text_area(
+        "What do you want to know?",
+        placeholder="e.g. Predict the wine class based on its chemical properties.",
+        key="question",
+    )
+    asked = st.form_submit_button("Draft a plan", type="primary")
+if asked:
+    with st.spinner("Reading your question…"):
+        state.clear_from("proposal")
+        for key in [k for k in st.session_state if str(k).startswith("plan_")]:
+            del st.session_state[key]
+        st.session_state["proposal"] = interpret_question(question, profile, llm)
+
+proposal: PlanProposal | None = state.get("proposal")
+draft = proposal.plan if proposal else None
+if proposal:
+    for note in proposal.notes:
+        st.caption(note)
+    for q in proposal.questions:
+        st.warning(q)
+    if proposal.ready_to_confirm:
+        st.success("Here's the plan. Check it below and confirm to run it.")
+else:
+    st.caption("Or skip the question and set up the analysis yourself below.")
+
+# --- 2. Confirm (or build manually) -------------------------------------------------------
+st.subheader("Plan")
+tasks = list(TASK_LABELS)
+task = st.selectbox(
+    "Analysis",
+    tasks,
+    format_func=TASK_LABELS.get,
+    index=tasks.index(draft.task) if draft else 0,
+    key="plan_task",
+)
+
+target = None
+if task in ("classification", "regression"):
+    candidates = (proposal.target_candidates if proposal else []) or []
+    default_target = (
+        draft.target if draft and draft.target else candidates[0] if candidates else None
+    )
+    options = profile.columns
+    target = st.selectbox(
+        "Column to predict",
+        options,
+        index=options.index(default_target) if default_target in options else None,
+        placeholder="Choose a column",
+        key="plan_target",
+    )
+
+features = None
+if task != "statistics":
+    proposed = proposed_features(profile, target)
+    features = st.multiselect(
+        "Input columns",
+        [c for c in profile.columns if c != target],
+        default=proposed,
+        key=f"plan_features_{target}",
+        help="ID-like, text, date and constant columns are left out by default.",
+    )
+
+models, metric = [], None
+c1, c2 = st.columns(2)
+if task in MODELS:
+    models = c1.multiselect(
+        "Candidate models",
+        MODELS[task],
+        default=list(MODELS[task]),
+        format_func=model_name,
+        key=f"plan_models_{task}",
+        help="The baseline is always added automatically.",
+    )
+if task in METRICS:
+    default_metric = draft.metric if draft and draft.task == task and draft.metric else None
+    opts = list(METRICS[task])
+    metric = c2.selectbox(
+        "Primary metric (fixed before running)",
+        opts,
+        index=opts.index(default_metric) if default_metric in opts else 0,
+        format_func=metric_name,
+        key=f"plan_metric_{task}",
+    )
+
+with st.expander("Validation settings"):
+    s1, s2, s3 = st.columns(3)
+    test_size = s1.slider("Test set share", 0.1, 0.5, 0.2, 0.05, key="plan_test_size")
+    cv_folds = s2.number_input("CV folds", 2, settings.max_cv_folds, 5, key="plan_cv")
+    seed = s3.number_input("Random seed", 0, 2**31 - 1, settings.seed, key="plan_seed")
+    k_range = (2, 8)
+    if task == "unsupervised":
+        k_range = st.slider("Numbers of clusters to try", 2, settings.max_k, (2, 8), key="plan_k")
+
+if st.button("Confirm and run", type="primary"):
+    try:
+        plan = TaskPlan(
+            task=task,
+            target=target,
+            features=features,
+            models=models,
+            metric=metric,
+            test_size=test_size,
+            cv_folds=int(cv_folds),
+            random_state=int(seed),
+            k_range=tuple(k_range),
+            confirmed=True,
+            question=question or None,
+            source=proposal.source if proposal and draft and draft.task == task else "manual",
+        )
+    except ValidationError as exc:
+        st.error("This plan isn't valid: " + "; ".join(e["msg"] for e in exc.errors()))
+    else:
+        state.set_plan(plan)
+        with st.spinner("Running the analysis…"):
+            state.set_analysis(execute_plan(df, plan, profile))
+
+# --- 3. Outcome ---------------------------------------------------------------------------
+analysis = state.get("analysis")
+if analysis:
+    st.subheader("Result")
+    if analysis.status == "error":
+        st.error(analysis.error)
+        if analysis.error_hint:
+            st.caption(analysis.error_hint)
+    else:
+        for para in explain(analysis):
+            st.write(para)
+        if analysis.limitations:
+            with st.expander("Limitations"):
+                for item in analysis.limitations:
+                    st.write(f"- {item}")
+        cols = st.columns(3)
+        if analysis.task in ("classification", "regression"):
+            cols[0].page_link("pages/04_model_arena.py", label="Model arena")
+            cols[1].page_link("pages/07_simulator.py", label="Try what-if")
+        elif analysis.task == "unsupervised":
+            cols[0].page_link("pages/05_clusters.py", label="Cluster explorer")
+        cols[2].page_link("pages/08_reports.py", label="Download report")

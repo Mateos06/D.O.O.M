@@ -1,0 +1,3 @@
+# Optional: LLM providers. The app runs fully without these (DOOM_LLM_PROVIDER=none).
+-r requirements.txt
+anthropic==2.23.0

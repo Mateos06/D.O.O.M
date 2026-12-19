@@ -1,0 +1,111 @@
+"""Downloadable report: configuration, results vs baseline, charts, limitations, metadata.
+
+HTML is the default and needs nothing beyond Jinja2. User-provided values (column names,
+the question) are escaped by Jinja's autoescape. PDF is a should-have (issue S-06).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from doom import __version__
+from doom.agent.explanations import explain, fmt, metric_name, model_name
+from doom.contracts import (
+    LOWER_IS_BETTER,
+    METRICS,
+    AnalysisResult,
+    ClusteringResult,
+    DoomValidationError,
+    ExperimentResult,
+    StatisticsResult,
+)
+
+_TEMPLATES = Path(__file__).parent / "templates"
+_env = Environment(
+    loader=FileSystemLoader(_TEMPLATES),
+    autoescape=select_autoescape(["html", "j2"]),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+_env.filters["metric_name"] = metric_name
+_env.filters["model_name"] = model_name
+_env.filters["fmt"] = fmt
+
+
+def _figures_html(figures: list[tuple[str, Any]] | None) -> list[tuple[str, str]]:
+    """Render Plotly figures to HTML snippets. Plotly.js is inlined once so the report
+    works offline."""
+    out: list[tuple[str, str]] = []
+    for i, (title, fig) in enumerate(figures or []):
+        html = fig.to_html(
+            full_html=False,
+            include_plotlyjs=(i == 0),
+            config={"displaylogo": False, "responsive": True},
+        )
+        out.append((title, html))
+    return out
+
+
+def generate_report(
+    analysis: AnalysisResult,
+    fmt: Literal["html", "pdf"] = "html",  # noqa: A002 - matches the contract
+    figures: list[tuple[str, Any]] | None = None,
+    explanations: list[str] | None = None,
+) -> bytes:
+    """Return the report file's bytes.
+
+    ``figures`` are ``(title, plotly Figure)`` pairs from the chart modules.
+    ``explanations`` defaults to the template explanations for ``analysis``.
+    """
+    if fmt == "pdf":
+        raise DoomValidationError(
+            "PDF reports aren't available yet.",
+            "Download the HTML report and print it to PDF from a browser.",
+        )
+    if fmt != "html":
+        raise DoomValidationError(f"Unknown report format {fmt!r}.", "Use 'html'.")
+
+    r = analysis.results
+    experiment = r if isinstance(r, ExperimentResult) else None
+    clustering = r if isinstance(r, ClusteringResult) else None
+    statistics = r if isinstance(r, StatisticsResult) else None
+    run_metadata = getattr(r, "run_metadata", None)
+
+    metric_rows: list[dict[str, Any]] = []
+    if experiment:
+        for m in METRICS[experiment.task]:
+            if m in experiment.holdout_metrics:
+                metric_rows.append(
+                    {
+                        "name": m,
+                        "model": experiment.holdout_metrics[m],
+                        "baseline": experiment.baseline_holdout_metrics.get(m),
+                        "primary": m == experiment.metric,
+                        "lower_better": m in LOWER_IS_BETTER,
+                    }
+                )
+
+    importance = None
+    if experiment and experiment.feature_importance:
+        importance = sorted(experiment.feature_importance.items(), key=lambda kv: -abs(kv[1]))[:10]
+
+    html = _env.get_template("report.html.j2").render(
+        a=analysis,
+        p=analysis.profile,
+        plan=analysis.plan,
+        experiment=experiment,
+        clustering=clustering,
+        statistics=statistics,
+        metric_rows=metric_rows,
+        importance=importance,
+        explanations=explanations if explanations is not None else explain(analysis),
+        figures=_figures_html(figures),
+        run_metadata=run_metadata,
+        generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        version=__version__,
+    )
+    return html.encode("utf-8")
