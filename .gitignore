@@ -1,0 +1,69 @@
+# --- Private / local-only material ---
+/internal/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+*.so
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+
+# --- Tests, coverage, linters ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# --- Jupyter ---
+.ipynb_checkpoints/
+
+# --- Data and models (benchmarks are downloaded, user data never committed) ---
+datasets/*
+!datasets/benchmarks/
+datasets/benchmarks/*
+!datasets/benchmarks/README.md
+uploads/
+*.pkl
+*.pickle
+*.joblib
+*.onnx
+
+# --- Generated output ---
+reports/output/
+outputs/
+*.log
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- AI tool local state (shared instruction files like AGENTS.md / CLAUDE.md ARE committed) ---
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+.aider.chat.history.md
+.aider.input.history
+.aider.tags.cache.v*/
