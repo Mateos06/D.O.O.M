@@ -41,6 +41,7 @@ datasets/*
 !datasets/benchmarks/
 datasets/benchmarks/*
 !datasets/benchmarks/README.md
+!datasets/benchmarks/download.py
 uploads/
 *.pkl
 *.pickle
