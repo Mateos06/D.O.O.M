@@ -4,8 +4,8 @@ import pandas as pd
 import pytest
 
 from doom.config import Settings
-from doom.contracts import DoomValidationError
-from doom.data import load_csv, profile_dataset
+from doom.contracts import DoomValidationError, TaskPlan
+from doom.data import load_csv, profile_dataset, run_statistics
 
 
 def test_comma_delimiter():
@@ -184,3 +184,86 @@ def test_invalid_profile():
 
     with pytest.raises(DoomValidationError):
         profile_dataset(df)
+
+
+def test_descriptive_statistics():
+    """Verify descriptive statistics against known values."""
+
+    df = pd.DataFrame({"Age": [10, 20, 30, 40, 50]})
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert result.summary["Age"]["mean"] == 30
+    assert result.summary["Age"]["median"] == 30
+    assert result.summary["Age"]["variance"] == 250
+    assert result.summary["Age"]["q1"] == 20
+    assert result.summary["Age"]["q3"] == 40
+    assert result.summary["Age"]["iqr"] == 20
+
+
+def test_correlation():
+    """Verify positive and negative correlations."""
+
+    df = pd.DataFrame({"X": [1, 2, 3, 4], "Y": [2, 4, 6, 8], "Z": [4, 3, 2, 1]})
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert result.correlations["X"]["Y"] == pytest.approx(1)
+    assert result.correlations["X"]["Z"] == pytest.approx(-1)
+
+
+def test_outlier_detection():
+    """Flag outliers without removing them."""
+
+    df = pd.DataFrame({"Age": [1, 2, 3, 4, 100]})
+
+    original = df.copy(deep=True)
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert result.summary["Age"]["outlier_count"] == 1
+
+    assert any("outlier" in warning.lower() for warning in result.warnings)
+
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_duplicate_warning():
+    """Warn when duplicates exceed one percent."""
+
+    df = pd.DataFrame({"Age": [20, 20, 25]})
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert any("duplicate" in warning.lower() for warning in result.warnings)
+
+
+def test_missing_warning():
+    """Warn about missing values."""
+
+    df = pd.DataFrame({"Age": [20, None, 30]})
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert result.summary["Age"]["count"] == 2
+
+    assert any("missing" in warning.lower() for warning in result.warnings)
+
+
+def test_leakage_warning():
+    """Warn about potentially leaked target information."""
+
+    df = pd.DataFrame({"target": [10, 20, 30, 40], "copy": [10, 20, 30, 40]})
+
+    plan = TaskPlan(task="statistics", target="target")
+
+    result = run_statistics(df, plan)
+
+    assert any("leakage" in warning.lower() for warning in result.warnings)
+
+
+def test_statistics_empty_dataset():
+    """Reject empty datasets."""
+
+    with pytest.raises(DoomValidationError):
+        run_statistics(pd.DataFrame(), TaskPlan(task="statistics"))
