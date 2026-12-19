@@ -24,8 +24,8 @@ This file tells **any** AI coding agent how to work in this repository: Claude C
 |---|---|---|
 | Data Intelligence (Part 1) | Reina Qose | `doom/data/`, `doom/visualization/eda_charts.py`, `pages/01–03_*`, `notebooks/01_eda.ipynb`, `tests/test_data.py`, `tests/test_preprocessing.py` |
 | Model Intelligence (Part 2) | Mateos Sharka | `doom/ml/`, `doom/visualization/model_charts.py`, `pages/04–05_*`, `notebooks/02–03_*`, `tests/test_models.py`, `docs/benchmarks.md`, `docs/methodology.md` |
-| AI & Decision Intelligence (Part 3) | Blevis Allushi | `app.py`, `doom/agent/`, `doom/decision/`, `doom/reporting/`, `pages/06–08_*`, `tests/test_agent.py`, `tests/test_integration.py`, `docs/user_guide.md` |
-| Shared | All three | `doom/contracts.py`, `doom/config.py`, `requirements.txt`, `AGENTS.md`, the KB and roadmap (internal) |
+| AI & Decision Intelligence (Part 3) | Blevis Allushi | `app.py`, `ui/`, `doom/agent/`, `doom/decision/`, `doom/reporting/`, `pages/00_*`, `pages/06–08_*`, `tests/test_agent.py`, `tests/test_integration.py`, `docs/user_guide.md` |
+| Shared | All three | `doom/contracts.py`, `doom/config.py`, `requirements*.txt`, `pyproject.toml`, `.github/`, `tests/conftest.py`, `AGENTS.md`, the KB and roadmap (internal) |
 
 - Change only the area of the person you are working for.
 - If another owner's code has to change (a bug, a missing hook), **do not** edit it silently. Describe the change needed, or open an issue or draft PR and tag that owner.
@@ -64,7 +64,7 @@ This file tells **any** AI coding agent how to work in this repository: Claude C
 
 ## 6. Git and pull requests
 
-- **Never commit to `main` or `develop` directly.** Work on `feature/data-*`, `feature/ml-*`, `feature/agent-*` or `docs/*` branches. PRs go into `develop`.
+- **Never commit to `main` directly.** Work on `feature/data-*`, `feature/ml-*`, `feature/agent-*` or `docs/*` branches. PRs go into `main`, after one review from another member and green CI.
 - **Don't add AI co-author trailers** (`Co-Authored-By: <AI tool>` or similar) to commits or PRs. The human is the author.
 - Commit messages are imperative and start with the issue ID: `D-03: detect semicolon delimiter in load_csv`.
 - Commit, push or open a PR only when the human asks.
@@ -96,8 +96,8 @@ python -m streamlit run app.py            # with DOOM_LLM_PROVIDER=none by defau
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DOOM_LLM_PROVIDER` | `none` | `none`, `anthropic`, `openai`, `gemini`, `ollama`, … |
-| `DOOM_LLM_MODEL` | — | Model ID for the chosen provider |
+| `DOOM_LLM_PROVIDER` | `none` | `none` or `anthropic` today; add adapters in `doom/agent/llm.py` |
+| `DOOM_LLM_MODEL` | — | Model ID for the chosen provider (`anthropic` defaults to `claude-opus-5-5`) |
 | `<PROVIDER>_API_KEY` | — | The provider's usual key variable, e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` |
 | `DOOM_MAX_UPLOAD_MB` | `50` | Upload size limit |
 | `DOOM_SEED` | `42` | Default `random_state` |

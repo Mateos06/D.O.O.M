@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D.O.O.M. report — {{ a.task }}</title>
+<style>
+:root{color-scheme:light;--ink:#10201c;--mute:#51635e;--line:#d9e3e0;--soft:#f2f7f5;--acc:#00463c;--warn:#b3402e}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff}
+header{background:var(--acc);color:#fff;padding:28px max(5vw,16px)}
+header h1{margin:0 0 6px;font-size:30px;line-height:1.15}
+header p{margin:0;color:#cfe3dc}
+main{max-width:980px;margin:0 auto;padding:8px max(5vw,16px) 40px}
+h2{font-size:21px;margin:32px 0 10px;padding-top:12px;border-top:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--soft);font-weight:600}
+.scroll{overflow-x:auto}
+.num{font-variant-numeric:tabular-nums}
+.primary{font-weight:600}
+.base{color:var(--mute)}
+.status{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.ok{background:#dff3ea;color:#00463c}.warning{background:#fff0d6;color:#7a4a00}.error{background:#fde2dd;color:var(--warn)}
+ul.lim li{margin:4px 0}
+.note{color:var(--mute);font-size:14px}
+code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:14px}
+footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-top:32px;padding-top:12px}
+@media print{header{background:#fff;color:var(--ink);border-bottom:2px solid var(--acc)}header p{color:var(--mute)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>D.O.O.M. analysis report</h1>
+  <p>{{ a.task|capitalize }}{% if plan.target %} · target <strong>{{ plan.target }}</strong>{% endif %} · generated {{ generated }}</p>
+</header>
+<main>
+  <p><span class="status {{ a.status }}">{{ a.status|upper }}</span>
+  {% if plan.question %} Question: “{{ plan.question }}”{% endif %}</p>
+
+  {% if a.status == "error" %}
+  <h2>The analysis could not run</h2>
+  <p>{{ a.error }}</p>
+  {% if a.error_hint %}<p class="note">{{ a.error_hint }}</p>{% endif %}
+  {% endif %}
+
+  {% if explanations %}
+  <h2>Summary</h2>
+  {% for para in explanations %}<p>{{ para }}</p>{% endfor %}
+  {% endif %}
+
+  <h2>Dataset</h2>
+  <div class="scroll"><table>
+    <tr><th>Rows</th><td class="num">{{ "{:,}".format(p.n_rows) }}</td><th>Columns</th><td class="num">{{ p.n_cols }}</td></tr>
+    <tr><th>Missing values</th><td class="num">{{ "{:,}".format(p.missing.values()|sum) }}</td><th>Duplicate rows</th><td class="num">{{ "{:,}".format(p.duplicates) }}</td></tr>
+    <tr><th>Dataset hash</th><td colspan="3"><code>{{ p.dataset_hash }}</code></td></tr>
+  </table></div>
+  {% if p.warnings %}
+  <p><strong>Data-quality warnings</strong></p>
+  <ul>{% for w in p.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <h2>Plan</h2>
+  <div class="scroll"><table>
+    <tr><th>Task</th><td>{{ plan.task }}</td></tr>
+    {% if plan.target %}<tr><th>Target</th><td>{{ plan.target }}</td></tr>{% endif %}
+    <tr><th>Features</th><td>{% if plan.features %}{{ plan.features|join(", ") }}{% else %}All usable columns except the target and ID-like columns{% endif %}</td></tr>
+    {% if plan.models %}<tr><th>Candidate models</th><td>{{ plan.models|map("model_name")|join(", ") }} (plus the baseline)</td></tr>{% endif %}
+    {% if plan.metric %}<tr><th>Primary metric</th><td>{{ plan.metric|metric_name }} (fixed before running)</td></tr>{% endif %}
+    {% if a.task in ("classification", "regression") %}
+    <tr><th>Validation</th><td>{{ (plan.test_size*100)|round|int }}% held-out test set, {{ plan.cv_folds }}-fold cross-validation on the training data</td></tr>
+    {% endif %}
+    {% if a.task == "unsupervised" %}<tr><th>k range</th><td>{{ plan.k_range[0] }}–{{ plan.k_range[1] }}</td></tr>{% endif %}
+    <tr><th>Random seed</th><td>{{ plan.random_state }}</td></tr>
+    <tr><th>Planned by</th><td>{{ plan.source }}, confirmed by the user</td></tr>
+  </table></div>
+
+  {% if experiment %}
+  <h2>Test-set results vs. baseline</h2>
+  <div class="scroll"><table>
+    <tr><th>Metric</th><th>{{ experiment.selected_model|model_name }}</th><th>Baseline</th></tr>
+    {% for row in metric_rows %}
+    <tr class="{{ 'primary' if row.primary }}"><td>{{ row.name|metric_name }}{% if row.primary %} (primary){% endif %}{% if row.lower_better %} ↓{% endif %}</td>
+      <td class="num">{{ row.model|fmt(row.name) }}</td>
+      <td class="num base">{% if row.baseline is not none %}{{ row.baseline|fmt(row.name) }}{% else %}–{% endif %}</td></tr>
+    {% endfor %}
+  </table></div>
+  <p class="note">↓ lower is better. The test set was used once, for the selected model only.</p>
+
+  <h2>Cross-validation leaderboard</h2>
+  <div class="scroll"><table>
+    <tr><th>Model</th><th>Mean {{ experiment.metric|metric_name }}</th><th>Std</th></tr>
+    {% for s in experiment.leaderboard %}
+    <tr class="{{ 'base' if s.is_baseline }}{{ ' primary' if s.name == experiment.selected_model }}"><td>{{ s.name|model_name }}{% if s.name == experiment.selected_model %} ✓ selected{% endif %}</td>
+      <td class="num">{{ s.cv_mean|fmt(experiment.metric) }}</td><td class="num">{{ s.cv_std|fmt }}</td></tr>
+    {% endfor %}
+  </table></div>
+
+  {% if importance %}
+  <h2>Feature importance ({{ experiment.importance_kind }})</h2>
+  <div class="scroll"><table>
+    <tr><th>Feature</th><th>Importance</th></tr>
+    {% for name, v in importance %}<tr><td>{{ name }}</td><td class="num">{{ "%.4f"|format(v) }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+  {% endif %}
+
+  {% if clustering %}
+  <h2>Clustering</h2>
+  <div class="scroll"><table>
+    <tr><th>k</th><th>Silhouette</th><th>Inertia</th></tr>
+    {% for k, s in clustering.silhouette_by_k|dictsort %}
+    <tr class="{{ 'primary' if k == clustering.k }}"><td>{{ k }}{% if k == clustering.k %} ✓ chosen{% endif %}</td><td class="num">{{ "%.3f"|format(s) }}</td><td class="num">{{ "%.1f"|format(clustering.inertia_by_k.get(k, 0)) }}</td></tr>
+    {% endfor %}
+  </table></div>
+  <p class="note">Features used: {{ clustering.features_used|join(", ") }}</p>
+  {% endif %}
+
+  {% if statistics and statistics.summary %}
+  <h2>Summary statistics</h2>
+  {% set stat_names = (statistics.summary.values()|first).keys()|list %}
+  <div class="scroll"><table>
+    <tr><th>Column</th>{% for s in stat_names %}<th>{{ s }}</th>{% endfor %}</tr>
+    {% for col, stats in statistics.summary.items() %}
+    <tr><td>{{ col }}</td>{% for s in stat_names %}<td class="num">{% if stats.get(s) is not none %}{{ "%.4g"|format(stats[s]) }}{% endif %}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table></div>
+  {% endif %}
+
+  {% for title, html in figures %}
+  <h2>{{ title }}</h2>
+  {{ html|safe }}
+  {% endfor %}
+
+  {% if a.results and a.results.warnings %}
+  <h2>Warnings</h2>
+  <ul>{% for w in a.results.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if a.limitations %}
+  <h2>Limitations</h2>
+  <ul class="lim">{% for l in a.limitations %}<li>{{ l }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if run_metadata %}
+  <h2>Reproducibility</h2>
+  <div class="scroll"><table>
+    <tr><th>Dataset hash</th><td><code>{{ run_metadata.dataset_hash }}</code></td></tr>
+    <tr><th>Random seed</th><td>{{ run_metadata.random_state }}</td></tr>
+    {% if run_metadata.test_size %}<tr><th>Test size</th><td>{{ run_metadata.test_size }}</td></tr>{% endif %}
+    {% if run_metadata.cv_folds %}<tr><th>CV folds</th><td>{{ run_metadata.cv_folds }}</td></tr>{% endif %}
+    {% if run_metadata.preprocessing %}<tr><th>Preprocessing</th><td>{% for k, v in run_metadata.preprocessing|dictsort %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endif %}
+    {% for name, params in run_metadata.model_params|dictsort %}<tr><th>{{ name|model_name }}</th><td><code>{{ params }}</code></td></tr>{% endfor %}
+    {% if run_metadata.library_versions %}<tr><th>Libraries</th><td>{% for k, v in run_metadata.library_versions|dictsort %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endif %}
+    <tr><th>Run at</th><td>{{ run_metadata.timestamp }}</td></tr>
+  </table></div>
+  {% endif %}
+
+  <footer>Generated by D.O.O.M. {{ version }}. Model predictions describe associations in this dataset, not cause and effect.</footer>
+</main>
+</body>
+</html>

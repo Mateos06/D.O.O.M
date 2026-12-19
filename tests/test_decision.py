@@ -1,0 +1,264 @@
+"""Contracts, orchestrator, simulator, explanations and report (A-05 to A-08)."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+from pydantic import ValidationError
+
+from doom.agent.explanations import explain, numbers_in, polish
+from doom.agent.orchestrator import ENGINES, execute_plan, resolve_engine
+from doom.contracts import (
+    ClusteringResult,
+    DoomValidationError,
+    RunMetadata,
+    StatisticsResult,
+    TaskPlan,
+)
+from doom.decision.simulator import default_base_row, simulate
+from doom.reporting.generator import generate_report
+from tests.conftest import make_experiment
+
+# --- Contracts -----------------------------------------------------------------------------
+
+
+def test_taskplan_defaults_and_checks():
+    p = TaskPlan(task="regression", target="y")
+    assert p.models == ["linear_regression", "decision_tree"] and p.metric == "mae"
+    with pytest.raises(ValidationError):
+        TaskPlan(task="classification")  # no target
+    with pytest.raises(ValidationError):
+        TaskPlan(task="classification", target="y", models=["linear_regression"])
+    with pytest.raises(ValidationError):
+        TaskPlan(task="regression", target="y", metric="accuracy")
+    with pytest.raises(ValidationError):
+        TaskPlan(task="statistics", models=["decision_tree"])
+    with pytest.raises(ValidationError):
+        TaskPlan(task="regression", target="y", features=["y", "x"])
+    with pytest.raises(ValidationError):
+        TaskPlan(task="classification", target="y", eval="x")  # unknown fields refused
+
+
+def test_beats_baseline_respects_direction():
+    assert make_experiment("classification", beats=True).beats_baseline()
+    assert not make_experiment("classification", beats=False).beats_baseline()
+    assert make_experiment("regression", beats=True).beats_baseline()  # lower MAE
+    assert not make_experiment("regression", beats=False).beats_baseline()
+
+
+# --- Orchestrator --------------------------------------------------------------------------
+
+
+def _plan(**kw):
+    kw.setdefault("confirmed", True)
+    return TaskPlan(**kw)
+
+
+def test_unconfirmed_plan_refused(wine_df, wine_profile):
+    called = []
+    res = execute_plan(
+        wine_df,
+        _plan(task="statistics", confirmed=False),
+        wine_profile,
+        engines={"statistics": lambda df, p: called.append(1)},
+    )
+    assert res.status == "error" and "confirmed" in res.error and not called
+
+
+def test_unknown_target_refused(wine_df, wine_profile):
+    res = execute_plan(
+        wine_df,
+        _plan(task="classification", target="nope"),
+        wine_profile,
+        engines={"classification": lambda df, p: make_experiment()},
+    )
+    assert res.status == "error" and "nope" in res.error
+
+
+def test_successful_run(wine_df, wine_profile):
+    res = execute_plan(
+        wine_df,
+        _plan(task="classification", target="class"),
+        wine_profile,
+        engines={"classification": lambda df, p: make_experiment()},
+    )
+    assert res.status == "ok" and res.results.selected_model == "logistic_regression"
+    assert any("calibrated" in lim for lim in res.limitations)
+
+
+def test_baseline_not_beaten_is_reported(wine_df, wine_profile):
+    res = execute_plan(
+        wine_df,
+        _plan(task="classification", target="class"),
+        wine_profile,
+        engines={"classification": lambda df, p: make_experiment(beats=False)},
+    )
+    assert res.status == "warning" and "did not beat the baseline" in res.limitations[0]
+
+
+def test_wrong_result_type_is_caught(wine_df, wine_profile):
+    res = execute_plan(
+        wine_df,
+        _plan(task="statistics"),
+        wine_profile,
+        engines={"statistics": lambda df, p: {"not": "a result"}},
+    )
+    assert res.status == "error" and "expected StatisticsResult" in res.error
+
+
+def test_engine_crash_is_caught(wine_df, wine_profile):
+    def boom(df, p):
+        raise ZeroDivisionError("oops")
+
+    res = execute_plan(
+        wine_df, _plan(task="statistics"), wine_profile, engines={"statistics": boom}
+    )
+    assert res.status == "error" and "ZeroDivisionError" in res.error
+
+
+def test_missing_engine_message():
+    # Teammates' engines may not exist yet; the user gets a clear message, not a crash.
+    try:
+        resolve_engine("unsupervised")
+    except DoomValidationError as exc:
+        assert "isn't available yet" in exc.message and "M-06" in exc.hint
+    with pytest.raises(DoomValidationError):
+        resolve_engine("exec")
+
+
+def test_allow_list_is_fixed():
+    assert set(ENGINES) == {"statistics", "classification", "regression", "unsupervised"}
+    assert all(path.startswith(("doom.data:", "doom.ml:")) for path, _ in ENGINES.values())
+
+
+# --- Simulator -----------------------------------------------------------------------------
+
+
+def test_simulator_classification(wine_classifier):
+    pipe, X = wine_classifier
+    feats = list(X.columns)
+    base = default_base_row(X, feats)
+    ranges = {c: (float(X[c].min()), float(X[c].max())) for c in feats}
+    same = simulate(pipe, base, {}, feature_names=feats, feature_ranges=ranges)
+    assert same.base_prediction == same.simulated_prediction and not same.changed_features
+    assert abs(sum(same.base_probabilities.values()) - 1) < 1e-9
+
+    moved = simulate(
+        pipe, base, {"proline": 2500, "flavanoids": 3.5}, feature_names=feats, feature_ranges=ranges
+    )
+    assert moved.changed_features == ["proline", "flavanoids"]
+    assert moved.simulated_probabilities != moved.base_probabilities
+    assert moved.out_of_range_features == ["proline"]  # training max is 1680
+    assert any("calibrated" in w for w in moved.warnings)
+
+
+def test_simulator_regression_difference(spend_regressor):
+    pipe, X = spend_regressor
+    feats = list(X.columns)
+    base = default_base_row(X, feats)
+    res = simulate(
+        pipe,
+        base,
+        {"income": "60000", "plan": "pro"},
+        feature_names=feats,
+        feature_categories={"plan": ["basic", "plus", "pro"]},
+    )
+    expected = pipe.predict(pd.DataFrame([{**base, "income": 60000.0, "plan": "pro"}]))
+    assert res.simulated_prediction == pytest.approx(float(expected[0]))
+    assert res.difference == pytest.approx(res.simulated_prediction - res.base_prediction)
+    assert res.base_probabilities is None
+
+
+def test_simulator_input_checks(spend_regressor):
+    pipe, X = spend_regressor
+    feats = list(X.columns)
+    base = default_base_row(X, feats)
+    with pytest.raises(DoomValidationError):
+        simulate(pipe, base, {"height": 3}, feature_names=feats)
+    with pytest.raises(DoomValidationError):
+        simulate(pipe, base, {"income": "lots"}, feature_names=feats)
+    with pytest.raises(DoomValidationError):
+        simulate(None, base, {}, feature_names=feats)
+    res = simulate(
+        pipe,
+        base,
+        {"plan": "enterprise"},
+        feature_names=feats,
+        feature_categories={"plan": ["basic", "plus", "pro"]},
+    )
+    assert res.out_of_range_features == ["plan"]
+
+
+# --- Explanations and report ---------------------------------------------------------------
+
+
+def _analysis(wine_df, wine_profile, result, task="classification"):
+    engines = {task: lambda df, p: result}
+    plan = _plan(
+        task=task,
+        target="class" if task in ("classification", "regression") else None,
+        question="Predict the <b>wine</b> class",
+    )
+    return execute_plan(wine_df, plan, wine_profile, engines=engines)
+
+
+def test_explanations_use_real_numbers(wine_df, wine_profile):
+    text = " ".join(explain(_analysis(wine_df, wine_profile, make_experiment())))
+    assert "0.950" in text and "0.187" in text and "Logistic Regression" in text
+    bad = " ".join(explain(_analysis(wine_df, wine_profile, make_experiment(beats=False))))
+    assert "No model beat the baseline" in bad
+
+
+def test_clustering_and_statistics_explanations(wine_df, wine_profile):
+    clus = ClusteringResult(
+        k=3,
+        k_range=(2, 4),
+        silhouette_by_k={2: 0.259, 3: 0.285, 4: 0.260},
+        inertia_by_k={2: 1658.8, 3: 1277.9, 4: 1175.4},
+        labels=[0, 1, 2, 2],
+        pca_projection=[(0, 0)] * 4,
+        explained_variance=[0.36, 0.19],
+        cluster_profiles={},
+        features_used=["a", "b"],
+        run_metadata=RunMetadata(dataset_hash="h", random_state=42),
+    )
+    text = " ".join(explain(_analysis(wine_df, wine_profile, clus, "unsupervised")))
+    assert "3 clusters" in text and "0.285" in text
+    stats = StatisticsResult(correlations={"alcohol": {"proline": 0.64}})
+    text = " ".join(explain(_analysis(wine_df, wine_profile, stats, "statistics")))
+    assert "178 rows" in text and "+0.64" in text
+
+
+def test_polish_keeps_numbers_or_reverts():
+    paras = ["The model scored 0.950 against 0.187."]
+
+    class LLM:
+        name = "x"
+
+        def __init__(self, out):
+            self.out = out
+
+        def complete_json(self, *a):
+            return {"paragraphs": self.out}
+
+    good = ["Nice: 0.950 versus 0.187 for the baseline."]
+    assert polish(paras, LLM(good)) == good
+    assert polish(paras, LLM(["It scored 0.95 against 0.19."])) == paras  # numbers changed
+    assert polish(paras, LLM(["a", "b"])) == paras  # wrong count
+    assert numbers_in("1,234 and 0.5%") == ["0.5%", "1234"]
+
+
+def test_report_html(wine_df, wine_profile):
+    analysis = _analysis(wine_df, wine_profile, make_experiment())
+    html = generate_report(analysis).decode()
+    assert html.startswith("<!DOCTYPE html>")
+    assert "&lt;b&gt;wine&lt;/b&gt;" in html and "<b>wine</b>" not in html  # escaped
+    assert "0.950" in html and "0.187" in html and "selected" in html
+    assert "scikit-learn 1.10.0" in html and "Limitations" in html
+
+
+def test_report_for_error_and_pdf(wine_df, wine_profile):
+    analysis = execute_plan(wine_df, _plan(task="statistics", confirmed=False), wine_profile)
+    assert b"could not run" in generate_report(analysis)
+    with pytest.raises(DoomValidationError):
+        generate_report(analysis, "pdf")

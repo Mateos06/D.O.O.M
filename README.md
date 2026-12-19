@@ -23,3 +23,4 @@ python -m streamlit run app.py
 ```
 
 No LLM API key is needed: the app runs fully with `DOOM_LLM_PROVIDER=none`.
+To let the assistant use Claude, install `requirements-llm.txt`, copy `.env.example` to `.env`, set `DOOM_LLM_PROVIDER=anthropic`, and sign in with `ant auth login` (or set `ANTHROPIC_API_KEY`).
