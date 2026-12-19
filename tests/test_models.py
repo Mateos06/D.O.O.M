@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import load_wine
+from streamlit.testing.v1 import AppTest
 
+from doom.agent.orchestrator import execute_plan
 from doom.contracts import (
     AnalysisResult,
     DoomValidationError,
@@ -21,7 +24,7 @@ from doom.ml.experiment import (
 )
 from doom.reporting.generator import generate_report
 from doom.visualization.model_charts import clustering_figures, experiment_figures
-from tests.conftest import make_experiment
+from tests.conftest import make_experiment, make_profile
 from ui import state
 
 
@@ -376,3 +379,86 @@ def test_model_figures_can_be_registered_and_exported_to_an_offline_report(
         assert f"<h2>{title}</h2>" in report
     assert report.count('class="plotly-graph-div"') == len(figures)
     assert '<script src="https://cdn.plot.ly' not in report
+
+
+@pytest.mark.parametrize(
+    ("fixture", "task", "target", "page", "figure_title", "metric_label"),
+    [
+        (
+            "wine_df",
+            "classification",
+            "class",
+            "04_model_arena.py",
+            "Holdout confusion matrix",
+            "Selected model",
+        ),
+        (
+            "customers_df",
+            "regression",
+            "monthly_spend",
+            "04_model_arena.py",
+            "Holdout residuals",
+            "Selected model",
+        ),
+        (
+            "wine_df",
+            "unsupervised",
+            "class",
+            "05_clusters.py",
+            "PCA cluster projection",
+            "Selected k",
+        ),
+    ],
+)
+def test_model_pages_display_confirmed_results_and_register_figures_once(
+    request, fixture, task, target, page, figure_title, metric_label
+):
+    df = request.getfixturevalue(fixture)
+    profile = make_profile(df)
+    plan = TaskPlan(task=task, target=target, confirmed=True)
+    analysis = execute_plan(df, plan, profile)
+    assert analysis.results is not None, analysis.error
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30)
+    app.session_state["df"] = df
+    app.session_state["profile"] = profile
+    app.session_state["analysis"] = analysis
+    app.run().switch_page(f"pages/{page}").run()
+
+    assert not app.exception, app.exception
+    assert app.metric[0].label == metric_label
+    assert app.dataframe
+    expected = [figure_title]
+    if isinstance(analysis.results, ExperimentResult):
+        expected.insert(0, "Cross-validation leaderboard")
+        if analysis.results.feature_importance:
+            expected.append("Feature importance")
+    else:
+        expected.extend(["Silhouette by k", "Inertia by k"])
+    assert len(app.get("plotly_chart")) == len(expected)
+    headings = [heading.value for heading in app.subheader]
+    assert [title for title in headings if title in expected] == expected
+    titles = [title for title, _ in app.session_state["figures"]]
+    assert titles == expected
+
+    app.run()
+
+    assert not app.exception, app.exception
+    assert [title for title, _ in app.session_state["figures"]] == titles
+    app.switch_page("pages/08_reports.py").run()
+    assert not app.exception, app.exception
+    assert app.get("download_button")
+
+
+@pytest.mark.parametrize(
+    ("page", "task_label"),
+    [("04_model_arena.py", "classification"), ("05_clusters.py", "clustering")],
+)
+def test_model_pages_prompt_for_confirmed_analysis(wine_df, wine_profile, page, task_label):
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30)
+    app.session_state["df"] = wine_df
+    app.session_state["profile"] = wine_profile
+    app.run().switch_page(f"pages/{page}").run()
+
+    assert not app.exception, app.exception
+    assert any(task_label in info.value and "Assistant" in info.value for info in app.info)
+    assert not app.get("plotly_chart")
