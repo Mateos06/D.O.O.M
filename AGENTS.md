@@ -64,7 +64,7 @@ This file tells **any** AI coding agent how to work in this repository: Claude C
 
 ## 6. Git and pull requests
 
-- **Never commit to `main` or `develop` directly.** Work on `feature/data-*`, `feature/ml-*`, `feature/agent-*` or `docs/*` branches. PRs go into `develop`.
+- **Never commit to `main` directly.** Work on `feature/data-*`, `feature/ml-*`, `feature/agent-*` or `docs/*` branches. PRs go into `main`, after one review from another member and green CI.
 - **Don't add AI co-author trailers** (`Co-Authored-By: <AI tool>` or similar) to commits or PRs. The human is the author.
 - Commit messages are imperative and start with the issue ID: `D-03: detect semicolon delimiter in load_csv`.
 - Commit, push or open a PR only when the human asks.
