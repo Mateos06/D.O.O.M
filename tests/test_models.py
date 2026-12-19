@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import load_wine
 
 from doom.contracts import (
+    AnalysisResult,
     DoomValidationError,
     ExperimentResult,
     TaskPlan,
@@ -16,6 +19,10 @@ from doom.ml.experiment import (
     _REGRESSION_METRICS,
     _holdout_diagnostics,
 )
+from doom.reporting.generator import generate_report
+from doom.visualization.model_charts import clustering_figures, experiment_figures
+from tests.conftest import make_experiment
+from ui import state
 
 
 def test_classification_experiment(wine_df):
@@ -285,3 +292,87 @@ def test_clustering_rejects_k_at_or_above_row_count():
 
     with pytest.raises(DoomValidationError, match="maximum k must be smaller"):
         run_clustering(df, plan)
+
+
+def test_classification_figures_highlight_baseline_and_render_confusion_matrix():
+    result = make_experiment(
+        chart_data={"confusion_matrix": {"labels": ["1", "2"], "counts": [[8, 2], [1, 9]]}}
+    )
+
+    figures = dict(experiment_figures(result))
+
+    leaderboard = figures["Cross-validation leaderboard"].data[0]
+    assert list(leaderboard.x) == [0.96, 0.90, 0.19]
+    assert list(leaderboard.error_x.array) == [0.02, 0.04, 0.01]
+    assert leaderboard.y[-1] == "Dummy baseline"
+    assert leaderboard.marker.color[-1] != leaderboard.marker.color[0]
+    matrix = figures["Holdout confusion matrix"].data[0]
+    assert list(matrix.x) == list(matrix.y) == ["1", "2"]
+    assert [list(row) for row in matrix.z] == [[8, 2], [1, 9]]
+    importance = figures["Feature importance"]
+    assert list(importance.data[0].x) == [0.8, -0.6, 0.2]
+    caveat = importance.layout.annotations[0].text.replace("<br>", " ")
+    assert "standardised scale" in caveat
+    assert "association, not causation" in caveat
+
+
+def test_regression_figures_render_residuals_and_show_lower_is_better():
+    result = make_experiment(
+        task="regression",
+        chart_data={"residuals": {"predicted": [4.0, 6.0], "residual": [-1.0, 2.0]}},
+        feature_importance=None,
+    )
+
+    figures = dict(experiment_figures(result))
+
+    leaderboard = figures["Cross-validation leaderboard"]
+    assert "lower is better" in leaderboard.layout.xaxis.title.text
+    residuals = figures["Holdout residuals"]
+    assert list(residuals.data[0].x) == [4.0, 6.0]
+    assert list(residuals.data[0].y) == [-1.0, 2.0]
+    assert residuals.layout.shapes[0].y0 == residuals.layout.shapes[0].y1 == 0
+    assert "Feature importance" not in figures
+
+
+def test_experiment_figures_accept_results_without_optional_diagnostics():
+    result = make_experiment(feature_importance=None)
+
+    assert [title for title, _ in experiment_figures(result)] == ["Cross-validation leaderboard"]
+
+
+def test_clustering_figures_plot_projection_and_evaluated_k_values(wine_df):
+    result = run_clustering(wine_df, TaskPlan(task="unsupervised", target="class"))
+
+    figures = dict(clustering_figures(result))
+
+    projection = figures["PCA cluster projection"]
+    assert len(projection.data) == result.k
+    assert sum(len(trace.x) for trace in projection.data) == len(result.labels)
+    assert "36.2% explained" in projection.layout.xaxis.title.text
+    for title, scores in (
+        ("Silhouette by k", result.silhouette_by_k),
+        ("Inertia by k", result.inertia_by_k),
+    ):
+        trace = figures[title].data[0]
+        assert list(zip(trace.x, trace.y, strict=True)) == sorted(scores.items())
+        assert trace.marker.size[list(trace.x).index(result.k)] == max(trace.marker.size)
+
+
+def test_model_figures_can_be_registered_and_exported_to_an_offline_report(
+    wine_df, wine_profile, monkeypatch
+):
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    result = run_experiment(wine_df, plan)
+    analysis = AnalysisResult(task=plan.task, profile=wine_profile, plan=plan, results=result)
+    figures = experiment_figures(result)
+    monkeypatch.setattr(state, "st", SimpleNamespace(session_state={}))
+    for title, figure in figures:
+        state.add_figure(title, figure)
+
+    report = generate_report(analysis, figures=state.get("figures")).decode("utf-8")
+
+    assert len(figures) == 3
+    for title, _ in figures:
+        assert f"<h2>{title}</h2>" in report
+    assert report.count('class="plotly-graph-div"') == len(figures)
+    assert '<script src="https://cdn.plot.ly' not in report
