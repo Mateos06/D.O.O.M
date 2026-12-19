@@ -5,7 +5,7 @@ import streamlit as st
 
 from doom.contracts import DoomValidationError, ExperimentResult
 from doom.decision.simulator import CAUSAL_CAVEAT, default_base_row, simulate
-from ui import state
+from ui import nav, state
 from ui.common import need_dataset, show_error
 
 st.title("What-if")
@@ -19,7 +19,7 @@ if not isinstance(result, ExperimentResult) or result.fitted_pipeline is None:
         "Run a classification or regression analysis first. The what-if tool uses the "
         "model trained there."
     )
-    st.page_link("pages/06_assistant.py", label="Go to Assistant", icon=":material/chat:")
+    nav.link("assistant", "Go to Assistant")
     st.stop()
 
 df = state.get("df")

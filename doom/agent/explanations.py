@@ -64,18 +64,18 @@ def _experiment(r: ExperimentResult) -> list[str]:
     base = r.baseline_holdout_metrics.get(m)
     out: list[str] = []
     if ours is not None and base is not None:
-        better = "lower is better" if m in LOWER_IS_BETTER else "higher is better"
+        better = "Lower is better" if m in LOWER_IS_BETTER else "Higher is better"
         if r.beats_baseline():
             out.append(
                 f"{model_name(r.selected_model)} was selected by cross-validation. On the "
                 f"held-out test set it scored a {metric_name(m)} of {fmt(ours, m)}, against "
-                f"{fmt(base, m)} for {model_name(BASELINES[r.task])} ({better})."
+                f"{fmt(base, m)} for {model_name(BASELINES[r.task])}. {better}."
             )
         else:
             out.append(
                 f"No model beat the baseline. {model_name(r.selected_model)} scored "
                 f"{fmt(ours, m)} on the test set, and the baseline scored {fmt(base, m)} "
-                f"({better}). The features may not carry enough signal for this target."
+                f"({better.lower()}). The features may not carry enough signal for this target."
             )
     ranked = [s for s in r.leaderboard if not s.is_baseline]
     if len(ranked) > 1:

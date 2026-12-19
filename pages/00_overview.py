@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from ui import state
+from ui import nav, state
 
 st.title("D.O.O.M.")
 st.write(
@@ -18,23 +18,23 @@ steps = [
     (
         "Load a dataset",
         profile is not None,
-        "pages/01_dataset.py",
+        "dataset",
         f"{profile.n_rows:,} rows × {profile.n_cols} columns" if profile else None,
     ),
     (
         "Ask a question and confirm the plan",
         plan is not None and plan.confirmed,
-        "pages/06_assistant.py",
+        "assistant",
         f"{plan.task}" + (f" on {plan.target}" if plan and plan.target else "") if plan else None,
     ),
     (
         "Review the results",
         analysis is not None and analysis.status != "error",
-        "pages/04_model_arena.py",
+        "model_arena",
         analysis.status if analysis else None,
     ),
-    ("Try what-if scenarios (prediction tasks)", None, "pages/07_simulator.py", None),
-    ("Download the report", None, "pages/08_reports.py", None),
+    ("Try what-if scenarios (prediction tasks)", None, "simulator", None),
+    ("Download the report", None, "reports", None),
 ]
 
 for label, done, page, detail in steps:
@@ -42,7 +42,7 @@ for label, done, page, detail in steps:
         cols = st.columns([0.08, 0.62, 0.3], vertical_alignment="center")
         cols[0].markdown(":material/check_circle:" if done else ":material/radio_button_unchecked:")
         cols[1].markdown(f"**{label}**" + (f"  \n{detail}" if detail else ""))
-        cols[2].page_link(page, label="Open")
+        nav.link(page, "Open", container=cols[2])
 
 st.caption(state.llm_status())
 st.caption("Predictions describe associations in your data, not cause and effect.")

@@ -1,0 +1,50 @@
+"""The app's pages in one place, so any entry script can run the app and pages link by key.
+
+Paths are absolute, so linking works no matter which script started Streamlit
+(``app.py`` or a local dev launcher).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+PAGES_DIR = Path(__file__).resolve().parent.parent / "pages"
+
+# key: (section, file, title, icon)
+SPEC: dict[str, tuple[str, str, str, str]] = {
+    "overview": ("Start", "00_overview.py", "Overview", ":material/home:"),
+    "assistant": ("Start", "06_assistant.py", "Assistant", ":material/chat:"),
+    "dataset": ("Data", "01_dataset.py", "Dataset", ":material/upload:"),
+    "analysis": ("Data", "02_analysis.py", "Data analysis", ":material/query_stats:"),
+    "preprocessing": ("Data", "03_preprocessing.py", "Preprocessing", ":material/tune:"),
+    "model_arena": ("Models", "04_model_arena.py", "Model arena", ":material/leaderboard:"),
+    "clusters": ("Models", "05_clusters.py", "Cluster explorer", ":material/scatter_plot:"),
+    "simulator": ("Decide", "07_simulator.py", "What-if", ":material/science:"),
+    "reports": ("Decide", "08_reports.py", "Reports", ":material/description:"),
+}
+
+_pages: dict[str, Any] = {}
+
+
+def build() -> dict[str, list[Any]]:
+    """Create the st.Page objects, grouped by section, for ``st.navigation``."""
+    sections: dict[str, list[Any]] = {}
+    for key, (section, file, title, icon) in SPEC.items():
+        page = st.Page(str(PAGES_DIR / file), title=title, icon=icon, default=key == "overview")
+        _pages[key] = page
+        sections.setdefault(section, []).append(page)
+    return sections
+
+
+def page(key: str) -> Any:
+    """The page for ``key``: the registered st.Page, or its absolute path."""
+    return _pages.get(key) or str(PAGES_DIR / SPEC[key][1])
+
+
+def link(key: str, label: str | None = None, container: Any = None) -> None:
+    """A link to another page of the app."""
+    _, _, title, icon = SPEC[key]
+    (container or st).page_link(page(key), label=label or title, icon=icon)

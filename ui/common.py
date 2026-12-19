@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from doom.contracts import DoomValidationError
+from ui import nav
 
 
 def show_error(exc: DoomValidationError) -> None:
@@ -22,6 +23,6 @@ def need_dataset() -> bool:
     """Show a pointer to the Dataset page and return False if no dataset is loaded."""
     if st.session_state.get("profile") is None:
         st.info("Load a dataset first.")
-        st.page_link("pages/01_dataset.py", label="Go to Dataset", icon=":material/upload:")
+        nav.link("dataset", "Go to Dataset")
         return False
     return True

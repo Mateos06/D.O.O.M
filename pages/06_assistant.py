@@ -11,7 +11,7 @@ from doom.agent.orchestrator import execute_plan
 from doom.agent.planner import PlanProposal, interpret_question, proposed_features
 from doom.config import get_settings
 from doom.contracts import METRICS, MODELS, TaskPlan
-from ui import state
+from ui import nav, state
 from ui.common import need_dataset
 
 st.title("Assistant")
@@ -165,8 +165,8 @@ if analysis:
                     st.write(f"- {item}")
         cols = st.columns(3)
         if analysis.task in ("classification", "regression"):
-            cols[0].page_link("pages/04_model_arena.py", label="Model arena")
-            cols[1].page_link("pages/07_simulator.py", label="Try what-if")
+            nav.link("model_arena", container=cols[0])
+            nav.link("simulator", "Try what-if", container=cols[1])
         elif analysis.task == "unsupervised":
-            cols[0].page_link("pages/05_clusters.py", label="Cluster explorer")
-        cols[2].page_link("pages/08_reports.py", label="Download report")
+            nav.link("clusters", container=cols[0])
+        nav.link("reports", "Download report", container=cols[2])
