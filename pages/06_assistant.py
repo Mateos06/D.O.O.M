@@ -85,7 +85,11 @@ if task in ("classification", "regression"):
 
 features = None
 if task != "statistics":
-    proposed = proposed_features(profile, target)
+    proposed = (
+        draft.features
+        if draft and draft.task == task and draft.features
+        else proposed_features(profile, target, task)
+    )
     features = st.multiselect(
         "Input columns",
         [c for c in profile.columns if c != target],

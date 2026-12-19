@@ -203,6 +203,20 @@ def target_kind(profile: DatasetProfile, target: str, hint: str | None = None) -
     return "regression"
 
 
+# Whole words in a column name that mark it as a label rather than a measurement.
+_LABEL_WORDS = frozenset({"target", "label", "labels", "class", "y", "outcome", "cluster"})
+
+
+def label_like_columns(profile: DatasetProfile) -> list[str]:
+    """Usable columns whose name marks them as a label (``class``, ``target_y``, ...).
+
+    Clustering should leave these out: clustering on the answer makes the groups echo
+    the label instead of finding structure in the measurements.
+    """
+    usable = profile.feature_schema.usable_features()
+    return [c for c in profile.columns if c in usable and _LABEL_WORDS & set(_words(c))]
+
+
 def suggest_targets(profile: DatasetProfile, limit: int = 3) -> list[str]:
     """Plausible target columns when the question names none (for the user to pick)."""
     fs = profile.feature_schema

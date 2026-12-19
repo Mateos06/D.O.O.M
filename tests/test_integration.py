@@ -43,12 +43,16 @@ def test_csv_to_report_without_llm(request, monkeypatch, fixture, sep, question,
     assert proposal.ready_to_confirm
     assert proposal.plan.task == task
     assert proposal.plan.target == (None if task == "unsupervised" else target)
-    plan = TaskPlan(
-        **proposal.plan.model_dump(exclude={"target", "features", "confirmed"}),
-        target=target,
-        features=proposed_features(profile, target),
-        confirmed=True,
-    )
+    if task == "unsupervised":
+        # Use the planner's own plan: it must leave the label column out by itself.
+        plan = proposal.plan.model_copy(update={"confirmed": True})
+    else:
+        plan = TaskPlan(
+            **proposal.plan.model_dump(exclude={"target", "features", "confirmed"}),
+            target=target,
+            features=proposed_features(profile, target),
+            confirmed=True,
+        )
     analysis = execute_plan(df, plan, profile)
     result = analysis.results
     assert analysis.status in {"ok", "warning"}, analysis.error
