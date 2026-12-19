@@ -1,0 +1,186 @@
+"""Unit tests for the Data Intelligence Engine."""
+
+import pandas as pd
+import pytest
+
+from doom.config import Settings
+from doom.contracts import DoomValidationError
+from doom.data import load_csv, profile_dataset
+
+
+def test_comma_delimiter():
+    """Test comma-separated CSV files."""
+    data = b"Age,Salary\n20,800\n25,1200"
+
+    df = load_csv(data, max_bytes=1024)
+
+    assert df.shape == (2, 2)
+    assert list(df.columns) == ["Age", "Salary"]
+
+
+def test_semicolon_delimiter():
+    """Test semicolon-separated CSV files."""
+    data = b"Age;Salary\n20;800\n25;1200"
+
+    df = load_csv(data, max_bytes=1024)
+
+    assert df.shape == (2, 2)
+    assert df["Salary"].tolist() == [800, 1200]
+
+
+def test_tab_delimiter():
+    """Test tab-separated CSV files."""
+    data = b"Age\tSalary\n20\t800\n25\t1200"
+
+    df = load_csv(data, max_bytes=1024)
+
+    assert df.shape == (2, 2)
+
+
+def test_latin1_encoding():
+    """Test Latin-1 encoded files."""
+    data = "Name,City\nReina,Tiranë".encode("latin-1")
+
+    df = load_csv(data, max_bytes=1024)
+
+    assert df.loc[0, "City"] == "Tiranë"
+
+
+def test_empty_file():
+    """Reject empty CSV files."""
+    with pytest.raises(DoomValidationError):
+        load_csv(b"", max_bytes=1024)
+
+
+def test_binary_file():
+    """Reject binary files."""
+    with pytest.raises(DoomValidationError):
+        load_csv(b"\x00\x01\x02\xff", max_bytes=1024)
+
+
+def test_file_size():
+    """Reject files that exceed the size limit."""
+    data = b"Age,Salary\n20,800"
+
+    with pytest.raises(DoomValidationError):
+        load_csv(data, max_bytes=5)
+
+
+def test_invalid_structure():
+    """Reject rows with inconsistent column counts."""
+    data = b"Age,Salary\n20,800,100"
+
+    with pytest.raises(DoomValidationError):
+        load_csv(data, max_bytes=1024)
+
+
+def test_wine_dataset(wine_df):
+    """Load the UCI Wine dataset from a CSV."""
+    data = wine_df.to_csv(index=False).encode("utf-8")
+
+    df = load_csv(data, max_bytes=1024 * 1024)
+
+    pd.testing.assert_frame_equal(df, wine_df, check_dtype=False)
+
+
+def test_row_limit(monkeypatch):
+    """Reject CSV files with too many rows."""
+
+    monkeypatch.setattr("doom.data.loader.get_settings", lambda: Settings(max_rows=2))
+
+    data = b"Age\n20\n25\n30"
+
+    with pytest.raises(DoomValidationError):
+        load_csv(data, max_bytes=1024)
+
+
+def test_column_limit(monkeypatch):
+    """Reject CSV files with too many columns."""
+
+    monkeypatch.setattr("doom.data.loader.get_settings", lambda: Settings(max_cols=2))
+
+    data = b"Age,Salary,ID\n20,800,1"
+
+    with pytest.raises(DoomValidationError):
+        load_csv(data, max_bytes=1024)
+
+
+def test_profile_metadata():
+    """Test dataset dimensions, missing values and duplicates."""
+
+    df = pd.DataFrame(
+        {"Age": [20, None, 25, 25], "City": ["Tirana", "Shkodra", "Tirana", "Tirana"]}
+    )
+
+    profile = profile_dataset(df)
+
+    assert profile.n_rows == 4
+    assert profile.n_cols == 2
+    assert profile.columns == ["Age", "City"]
+    assert profile.missing["Age"] == 1
+    assert profile.n_unique["Age"] == 2
+    assert profile.n_unique["City"] == 2
+    assert profile.duplicates == 1
+
+
+def test_feature_schema():
+    """Test detection of feature types."""
+
+    df = pd.DataFrame(
+        {
+            "student_id": [101, 102, 103],
+            "Age": [20, 21, 22],
+            "City": ["Tirana", "Shkodra", "Durres"],
+            "Active": [True, False, True],
+            "Date": ["2026-01-01", "2026-01-02", "2026-01-03"],
+            "Constant": [5, 5, 5],
+            "Empty": [None, None, None],
+        }
+    )
+
+    schema = profile_dataset(df).feature_schema
+
+    assert schema.id_like == ["student_id"]
+    assert schema.numeric == ["Age"]
+    assert schema.categorical == ["City"]
+    assert schema.boolean == ["Active"]
+    assert schema.datetime == ["Date"]
+    assert schema.excluded == ["Constant", "Empty"]
+
+
+def test_high_cardinality():
+    """Test detection of high-cardinality text."""
+
+    df = pd.DataFrame({"Description": [f"Description {i}" for i in range(30)]})
+
+    profile = profile_dataset(df)
+
+    assert profile.feature_schema.text == ["Description"]
+
+
+def test_dataset_hash():
+    """Test reproducibility of the dataset hash."""
+
+    df = pd.DataFrame({"Age": [20, 21, 22]})
+    original = df.copy(deep=True)
+
+    profile1 = profile_dataset(df)
+    profile2 = profile_dataset(df.copy())
+    profile3 = profile_dataset(df.assign(Age=[20, 21, 30]))
+
+    assert profile1.dataset_hash == profile2.dataset_hash
+    assert profile1.dataset_hash != profile3.dataset_hash
+
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_invalid_profile():
+    """Reject empty datasets and duplicate column names."""
+
+    with pytest.raises(DoomValidationError):
+        profile_dataset(pd.DataFrame())
+
+    df = pd.DataFrame([[1, 2]], columns=["Age", "Age"])
+
+    with pytest.raises(DoomValidationError):
+        profile_dataset(df)

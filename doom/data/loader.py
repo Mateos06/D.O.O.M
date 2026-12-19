@@ -1,0 +1,127 @@
+"""CSV loading and validation."""
+
+import csv
+import io
+from typing import BinaryIO
+
+import pandas as pd
+
+from doom.config import get_settings
+from doom.contracts import DoomValidationError
+
+
+def _detect_delimiter(text: str) -> str:
+    """Detect comma, semicolon or tab delimiters."""
+    try:
+        return csv.Sniffer().sniff(text[:65536], delimiters=",;\t").delimiter
+
+    except csv.Error:
+        # Use the header if automatic detection fails
+        header = next((line for line in text.splitlines() if line.strip()), "")
+
+        return max(
+            [",", ";", "\t"],
+            key=lambda delimiter: len(next(csv.reader([header], delimiter=delimiter))),
+        )
+
+
+def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
+    """Load a CSV file and validate its size, format and structure."""
+    settings = get_settings()
+
+    limit = min(max_bytes, settings.max_upload_mb * 1024 * 1024)
+
+    # Read the uploaded file
+    try:
+        if isinstance(file, bytes):
+            raw_data = file
+        else:
+            if file.seekable():
+                file.seek(0)
+
+            raw_data = file.read(limit + 1)
+
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise DoomValidationError(
+            "The file could not be read.", "Please upload a CSV file."
+        ) from exc
+
+    # Validate file type
+    if not isinstance(raw_data, bytes):
+        raise DoomValidationError("Invalid file input.", "Upload a CSV file as bytes.")
+
+    # Validate file size
+    if len(raw_data) > limit:
+        raise DoomValidationError(
+            "File size exceeds the allowed limit.", "Upload a smaller CSV file."
+        )
+
+    # Reject empty files
+    if not raw_data:
+        raise DoomValidationError("The uploaded file is empty.", "Upload a CSV containing data.")
+
+    # Reject binary files
+    binary_signatures = (b"%PDF-", b"PK\x03\x04", b"\x89PNG", b"\xff\xd8\xff", b"\x1f\x8b")
+
+    if raw_data.startswith(binary_signatures) or any(
+        byte < 32 and byte not in (9, 10, 13) for byte in raw_data
+    ):
+        raise DoomValidationError("Binary file detected.", "Please upload a text CSV file.")
+
+    # Detect encoding
+    try:
+        text = raw_data.decode("utf-8-sig")
+
+    except UnicodeDecodeError:
+        text = raw_data.decode("latin-1")
+
+    # Reject whitespace-only files
+    if not text.strip():
+        raise DoomValidationError("The file is empty.", "Upload a CSV containing data.")
+
+    # Detect delimiter
+    delimiter = _detect_delimiter(text)
+
+    # Validate CSV structure and shape
+    try:
+        reader = csv.reader(io.StringIO(text), delimiter=delimiter, strict=True)
+
+        header = next((row for row in reader if row), [])
+        expected_columns = len(header)
+
+        if expected_columns > settings.max_cols:
+            raise DoomValidationError("Too many columns.", "Reduce the number of columns.")
+
+        row_count = 0
+
+        for row in reader:
+            if not row:
+                continue
+
+            if len(row) != expected_columns:
+                raise DoomValidationError(
+                    "Inconsistent number of columns.", "Check the structure of the CSV."
+                )
+
+            row_count += 1
+
+            if row_count > settings.max_rows:
+                raise DoomValidationError("Too many rows.", "Reduce the number of rows.")
+
+    except csv.Error as exc:
+        raise DoomValidationError(
+            "Invalid CSV structure.", "Check separators and quotation marks."
+        ) from exc
+
+    # Read the validated CSV
+    try:
+        df = pd.read_csv(io.StringIO(text), sep=delimiter, nrows=settings.max_rows + 1)
+
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError) as exc:
+        raise DoomValidationError("Invalid CSV format.", "Check the CSV structure.") from exc
+
+    # Check the resulting DataFrame
+    if df.empty:
+        raise DoomValidationError("The dataset is empty.", "Include at least one data row.")
+
+    return df
