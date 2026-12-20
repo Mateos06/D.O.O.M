@@ -6,9 +6,14 @@ import re
 import pandas as pd
 
 from doom.contracts import DatasetProfile, DoomValidationError, FeatureSchema
+from doom.data.validator import validate_column_names
 
 
-def _detect_feature_type(series: pd.Series, name: str, n_unique: int) -> str:
+def _detect_feature_type(
+    series: pd.Series,
+    name: str,
+    n_unique: int,
+) -> str:
     """Identify the role of a dataset column."""
 
     normalized = re.sub(r"[^a-z0-9]+", "_", name.lower())
@@ -39,7 +44,13 @@ def _detect_feature_type(series: pd.Series, name: str, n_unique: int) -> str:
 
     if (
         values.str.fullmatch(r"\d{4}-\d{2}-\d{2}").all()
-        and pd.to_datetime(values, format="ISO8601", errors="coerce").notna().all()
+        and pd.to_datetime(
+            values,
+            format="ISO8601",
+            errors="coerce",
+        )
+        .notna()
+        .all()
     ):
         return "datetime"
 
@@ -56,14 +67,15 @@ def profile_dataset(df: pd.DataFrame) -> DatasetProfile:
     """Generate a structured profile of the dataset."""
 
     if df.empty:
-        raise DoomValidationError("The dataset is empty.", "Upload a dataset containing data.")
+        raise DoomValidationError(
+            "The dataset is empty.",
+            "Upload a dataset containing data.",
+        )
 
     columns = [str(column) for column in df.columns]
 
-    if len(set(columns)) != len(columns):
-        raise DoomValidationError(
-            "Duplicate column names detected.", "Give each column a unique name."
-        )
+    # Validate column names using the shared validator
+    validate_column_names(columns)
 
     schema = FeatureSchema()
     warnings = []
@@ -89,7 +101,11 @@ def profile_dataset(df: pd.DataFrame) -> DatasetProfile:
             continue
 
         # Assign the column to the correct feature group
-        feature_type = _detect_feature_type(series, name, n_unique[name])
+        feature_type = _detect_feature_type(
+            series,
+            name,
+            n_unique[name],
+        )
 
         getattr(schema, feature_type).append(name)
 
@@ -110,7 +126,12 @@ def profile_dataset(df: pd.DataFrame) -> DatasetProfile:
 
     digest.update(repr(list(zip(columns, dtypes.values(), strict=True))).encode("utf-8"))
 
-    digest.update(pd.util.hash_pandas_object(df, index=True).values.tobytes())
+    digest.update(
+        pd.util.hash_pandas_object(
+            df,
+            index=True,
+        ).values.tobytes()
+    )
 
     dataset_hash = digest.hexdigest()
 

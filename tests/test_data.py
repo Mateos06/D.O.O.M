@@ -5,7 +5,12 @@ import pytest
 
 from doom.config import Settings
 from doom.contracts import DoomValidationError, TaskPlan
-from doom.data import load_csv, profile_dataset, run_statistics
+from doom.data import (
+    load_csv,
+    profile_dataset,
+    run_statistics,
+    validate_dataset,
+)
 
 
 def test_comma_delimiter():
@@ -267,3 +272,144 @@ def test_statistics_empty_dataset():
 
     with pytest.raises(DoomValidationError):
         run_statistics(pd.DataFrame(), TaskPlan(task="statistics"))
+
+
+def test_validation_valid_dataset():
+    """Accept valid data containing partial missing values."""
+    df = pd.DataFrame(
+        {
+            "Age": [20, None, 30],
+            "City": ["Tirana", "Shkodra", "Durres"],
+        }
+    )
+
+    original = df.copy(deep=True)
+
+    validate_dataset(df)
+
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_validation_invalid_target():
+    """Reject a target column that does not exist."""
+    df = pd.DataFrame({"Age": [20, 25, 30]})
+
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(df, target="Salary")
+
+    assert "target" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_duplicate_columns():
+    """Reject duplicate column names."""
+    df = pd.DataFrame(
+        [[20, 25]],
+        columns=["Age", "Age"],
+    )
+
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(df)
+
+    assert "duplicate" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_duplicate_csv_headers():
+    """Reject duplicate CSV headers before pandas renames them."""
+    data = b"Age,Age\n20,25\n30,35"
+
+    with pytest.raises(DoomValidationError) as exc:
+        load_csv(data, max_bytes=1024)
+
+    assert "duplicate" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_all_missing_column():
+    """Reject completely missing columns."""
+    df = pd.DataFrame({"Age": [None, None, None]})
+
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(df)
+
+    assert "missing" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_unparseable_numeric():
+    """Reject invalid values in numeric columns."""
+    df = pd.DataFrame(
+        {
+            "Salary": [800, "invalid", 1200],
+        }
+    )
+
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(
+            df,
+            numeric_columns=["Salary"],
+        )
+
+    assert "numeric" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_unparseable_date():
+    """Reject invalid date values."""
+    df = pd.DataFrame(
+        {
+            "Date": ["2026-01-01", "invalid-date"],
+        }
+    )
+
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(
+            df,
+            datetime_columns=["Date"],
+        )
+
+    assert "date" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_empty_dataset():
+    """Reject an empty dataset."""
+    with pytest.raises(DoomValidationError) as exc:
+        validate_dataset(pd.DataFrame())
+
+    assert "empty" in exc.value.message.lower()
+    assert exc.value.hint
+
+
+def test_validation_selected_features():
+    """Accept valid features when another column is empty."""
+    df = pd.DataFrame(
+        {
+            "Age": [20, 25, 30],
+            "Salary": [None, None, None],
+        }
+    )
+
+    validate_dataset(df, features=["Age"])
+
+
+def test_statistics_validation():
+    """Reject all-missing features before statistical analysis."""
+    df = pd.DataFrame(
+        {
+            "Age": [20, 25, 30],
+            "Salary": [None, None, None],
+        }
+    )
+
+    plan = TaskPlan(
+        task="statistics",
+        features=["Salary"],
+    )
+
+    with pytest.raises(DoomValidationError) as exc:
+        run_statistics(df, plan)
+
+    assert "missing" in exc.value.message.lower()
+    assert exc.value.hint

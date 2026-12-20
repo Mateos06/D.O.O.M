@@ -10,19 +10,27 @@ from doom.contracts import (
     StatisticsResult,
     TaskPlan,
 )
+from doom.data.validator import validate_dataset
 
 
-def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
+def run_statistics(
+    df: pd.DataFrame,
+    plan: TaskPlan,
+) -> StatisticsResult:
     """Compute descriptive statistics and data quality warnings."""
 
-    if df.empty:
-        raise DoomValidationError("The dataset is empty.", "Upload a dataset containing data.")
-
     if plan.task != "statistics":
-        raise DoomValidationError("Invalid task type.", "Select the statistical analysis task.")
+        raise DoomValidationError(
+            "Invalid task type.",
+            "Select the statistical analysis task.",
+        )
 
-    if not df.columns.is_unique:
-        raise DoomValidationError("Duplicate column names.", "Rename duplicate columns.")
+    # Validate dataset before statistical analysis
+    validate_dataset(
+        df,
+        target=plan.target,
+        features=plan.features,
+    )
 
     summary = {}
     correlations = {}
@@ -30,11 +38,6 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
 
     # Select columns for analysis
     if plan.features is not None:
-        if any(column not in df.columns for column in plan.features):
-            raise DoomValidationError(
-                "Unknown feature columns.", "Select existing dataset columns."
-            )
-
         selected = df[plan.features]
     else:
         selected = df
@@ -42,8 +45,11 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
     # Select numeric columns
     numeric_df = selected.select_dtypes(include="number")
 
-    # Treat infinite values as missing for statistical calculations
-    numeric_df = numeric_df.replace([np.inf, -np.inf], np.nan)
+    # Treat infinite values as missing
+    numeric_df = numeric_df.replace(
+        [np.inf, -np.inf],
+        np.nan,
+    )
 
     if numeric_df.shape[1] == 0:
         warnings.append("No numeric columns are available for statistical analysis.")
@@ -84,7 +90,9 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
 
         # Keep finite statistics for JSON serialization
         summary[column] = {
-            key: float(value) for key, value in values.items() if math.isfinite(value)
+            key: float(value)
+            for key, value in values.items()
+            if pd.notna(value) and math.isfinite(value)
         }
 
         if outlier_count > 0:
@@ -97,7 +105,7 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
         correlations[column] = {
             other: float(value)
             for other, value in correlation_matrix[column].items()
-            if math.isfinite(value)
+            if pd.notna(value) and math.isfinite(value)
         }
 
     # Duplicate row warnings
@@ -118,11 +126,6 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
 
     # Check for possible target leakage
     if plan.target is not None:
-        if plan.target not in df.columns:
-            raise DoomValidationError(
-                "Target column does not exist.", "Select an existing target column."
-            )
-
         target = df[plan.target]
 
         for column in selected.columns:
@@ -137,15 +140,29 @@ def run_statistics(df: pd.DataFrame, plan: TaskPlan) -> StatisticsResult:
                 )
 
             elif pd.api.types.is_numeric_dtype(feature) and pd.api.types.is_numeric_dtype(target):
-                correlation = feature.replace([np.inf, -np.inf], np.nan).corr(
-                    target.replace([np.inf, -np.inf], np.nan)
+                correlation = feature.replace(
+                    [np.inf, -np.inf],
+                    np.nan,
+                ).corr(
+                    target.replace(
+                        [np.inf, -np.inf],
+                        np.nan,
+                    )
                 )
 
-                if math.isfinite(correlation) and abs(correlation) >= 0.95:
+                if (
+                    pd.notna(correlation)
+                    and math.isfinite(correlation)
+                    and abs(correlation) >= 0.95
+                ):
                     warnings.append(
                         f"Potential data leakage: '{column}' "
-                        f"has a strong correlation with '{plan.target}' "
-                        f"({correlation:.3f})."
+                        f"has a strong correlation with "
+                        f"'{plan.target}' ({correlation:.3f})."
                     )
 
-    return StatisticsResult(summary=summary, correlations=correlations, warnings=warnings)
+    return StatisticsResult(
+        summary=summary,
+        correlations=correlations,
+        warnings=warnings,
+    )
