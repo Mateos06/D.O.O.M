@@ -30,7 +30,7 @@ steps = [
     (
         "Review the results",
         analysis is not None and analysis.status != "error",
-        "model_arena",
+        nav.results_page(analysis.task if analysis else plan.task if plan else None),
         analysis.status if analysis else None,
     ),
     ("Try what-if scenarios (prediction tasks)", None, "simulator", None),

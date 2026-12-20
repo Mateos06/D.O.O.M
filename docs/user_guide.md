@@ -141,8 +141,8 @@ see the class probabilities.
   benchmark.
 - **Download PDF report**: a printable copy with the same numbers and tables and two
   summary charts (the cross-validation leaderboard, or silhouette by number of groups).
-  The other charts are only in the HTML report. Column names in non-Latin scripts show
-  as boxes in the PDF; the HTML report shows them correctly.
+  The other charts are only in the HTML report. Text is set in DejaVu Sans, so column
+  names in Greek, Cyrillic and most other scripts print correctly.
 
 If the analysis failed, the page shows why and how to fix it instead of a report.
 
@@ -158,7 +158,8 @@ fingerprint, size and column names.
 To pick up the work later, load the same CSV on **Dataset**, open **Load a saved
 experiment** on **Assistant**, choose the file and click **Load and re-run**. D.O.O.M.
 checks that it is the same dataset, runs the saved plan again with the same seed and tells
-you whether the numbers reproduced exactly. What-if and the reports then work as usual. A
+you whether the numbers reproduced exactly. The plan form shows the saved settings, so you
+can change one and run again. What-if and the reports then work as usual. A
 file from a different dataset, an older format or one that was edited by hand is rejected
 with an explanation. The file is read as plain data and never run as code.
 

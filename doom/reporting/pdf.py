@@ -5,6 +5,10 @@ same helpers, from the context :func:`doom.reporting.generator.report_context` b
 Every user-provided string (column names, the question, warnings) is escaped before it
 reaches a ReportLab ``Paragraph``, which would otherwise read it as markup.
 
+Text is set in DejaVu Sans, bundled in ``fonts/`` with its licence, so column names in
+Greek, Cyrillic, Albanian and most other non-Latin scripts show as letters, not boxes.
+ReportLab's built-in Helvetica only covers Latin-1.
+
 Charts are drawn natively from the result object (the cross-validation leaderboard and the
 silhouette by k), so no browser or image-export dependency is needed. The interactive
 Plotly charts stay in the HTML report, and the PDF says so.
@@ -16,7 +20,9 @@ works without ReportLab installed.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -26,6 +32,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     KeepTogether,
     Paragraph,
@@ -43,6 +51,18 @@ _LINE = "#d9e3e0"
 _SOFT = "#f2f7f5"
 _BASELINE = "#9aa8a4"
 _CHART_NOTE = "The interactive charts are in the HTML report."
+_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+FONT, FONT_BOLD = "DejaVuSans", "DejaVuSans-Bold"
+
+
+@cache
+def _register_fonts() -> None:
+    """Register the bundled Unicode fonts with ReportLab (once per process)."""
+    pdfmetrics.registerFont(TTFont(FONT, str(_FONT_DIR / "DejaVuSans.ttf")))
+    pdfmetrics.registerFont(TTFont(FONT_BOLD, str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
+    pdfmetrics.registerFontFamily(
+        FONT, normal=FONT, bold=FONT_BOLD, italic=FONT, boldItalic=FONT_BOLD
+    )
 
 
 def _text(value: Any) -> str:
@@ -54,9 +74,14 @@ class _Builder:
     """Turns the report context into a list of ReportLab flowables (the "story")."""
 
     def __init__(self) -> None:
+        _register_fonts()
         self.width = A4[0] - 36 * mm
         base = getSampleStyleSheet()
-        style = ParagraphStyle
+
+        def style(name: str, **kw: Any) -> ParagraphStyle:
+            kw.setdefault("fontName", FONT_BOLD if name in ("title", "h2") else FONT)
+            return ParagraphStyle(name, **kw)
+
         self.styles = {
             "title": style("title", parent=base["Title"], textColor=colors.HexColor(_ACCENT)),
             "h2": style(
@@ -79,7 +104,7 @@ class _Builder:
                 parent=base["BodyText"],
                 fontSize=8.5,
                 leading=10.5,
-                fontName="Helvetica-Bold",
+                fontName=FONT_BOLD,
             ),
             "small": style("small", parent=base["BodyText"], fontSize=6.5, leading=8),
             "smallb": style(
@@ -87,7 +112,7 @@ class _Builder:
                 parent=base["BodyText"],
                 fontSize=6.5,
                 leading=8,
-                fontName="Helvetica-Bold",
+                fontName=FONT_BOLD,
             ),
         }
         self.story: list[Any] = []
@@ -190,7 +215,9 @@ class _Builder:
         chart.height = height - 22 * mm
         chart.data = [values]
         chart.categoryAxis.categoryNames = labels
-        chart.categoryAxis.labels.fontName = "Helvetica"
+        chart.categoryAxis.labels.fontName = FONT
+        chart.valueAxis.labels.fontName = FONT
+        chart.barLabels.fontName = FONT
         chart.categoryAxis.labels.fontSize = 8
         if horizontal:
             chart.categoryAxis.reverseDirection = True  # first item on top, like the table
@@ -208,7 +235,7 @@ class _Builder:
         for i, c in enumerate(bar_colors):
             chart.bars[(0, i)].fillColor = colors.HexColor(c)
         drawing.add(chart)
-        drawing.add(String(0, height - 6 * mm, title, fontName="Helvetica-Bold", fontSize=9))
+        drawing.add(String(0, height - 6 * mm, title, fontName=FONT_BOLD, fontSize=9))
         self.story.append(KeepTogether([drawing]))
 
 
@@ -417,14 +444,22 @@ def _clustering_sections(b: _Builder, clustering: Any) -> None:
     )
 
 
+def _stat(value: float | None) -> str:
+    """A statistic short enough for the narrow columns: 99,170 rather than 9.917e+04."""
+    if value is None:
+        return ""
+    if 1e4 <= abs(value) < 1e6:
+        return f"{value:,.0f}"
+    return f"{value:.4g}"
+
+
 def _statistics_section(b: _Builder, statistics: Any) -> None:
     b.heading("Summary statistics")
     stat_names = list(next(iter(statistics.summary.values())).keys())
-    rows = [["Column", *stat_names]]
+    # Spaces, not underscores, so a long header wraps between words.
+    rows = [["Column", *(name.replace("_", " ") for name in stat_names)]]
     for col, stats in statistics.summary.items():
-        rows.append(
-            [col, *(f"{stats[s]:.4g}" if stats.get(s) is not None else "" for s in stat_names)]
-        )
+        rows.append([col, *(_stat(stats.get(s)) for s in stat_names)])
     first = 30 * mm
     rest = (b.width - first) / max(len(stat_names), 1)
     b.table(rows, col_widths=[first] + [rest] * len(stat_names), small=True)
@@ -447,7 +482,7 @@ def render_pdf(context: dict[str, Any]) -> bytes:
 
     def footer(canvas: Any, doc: Any) -> None:
         canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
+        canvas.setFont(FONT, 7.5)
         canvas.setFillColor(colors.HexColor(_MUTED))
         canvas.drawRightString(A4[0] - 18 * mm, 9 * mm, f"D.O.O.M. report - page {doc.page}")
         canvas.restoreState()

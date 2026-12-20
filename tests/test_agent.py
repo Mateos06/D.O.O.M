@@ -442,3 +442,31 @@ def test_experiments_module_never_unpickles_or_evaluates():
     }
     assert not imported & {"pickle", "joblib", "dill", "cloudpickle", "marshal", "shelve"}
     assert not called & {"eval", "exec", "compile", "__import__"}
+
+
+def test_restored_experiment_offers_its_plan_as_a_draft(wine_df, wine_profile):
+    """The saved plan comes back unconfirmed, so a UI can show it for editing."""
+    plan = TaskPlan(task="classification", target="class", cv_folds=3, confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile)
+    restored = restore_experiment(save_experiment(analysis), wine_df, wine_profile)
+    draft = restored.proposal.plan
+    assert draft is not None and draft.confirmed is False
+    assert draft.model_copy(update={"confirmed": True}) == plan
+    assert restored.proposal.ready_to_confirm
+    assert restored.analysis.plan.confirmed  # the re-run itself used the confirmed plan
+
+
+@pytest.mark.parametrize(
+    ("metric", "text"),
+    [
+        ("accuracy", "an accuracy"),
+        ("r2", "an R²"),
+        ("macro_f1", "a macro-F1"),
+        ("mae", "a mean absolute error (MAE)"),
+    ],
+)
+def test_metric_with_article(metric, text):
+    """Regression: the summary said 'it scored a accuracy of 92.6%'."""
+    from doom.agent.explanations import metric_with_article
+
+    assert metric_with_article(metric) == text

@@ -52,6 +52,23 @@ def add_figure(title: str, figure: Any) -> None:
     st.session_state.setdefault("figures", []).append((title, figure))
 
 
+def plan_key(name: str) -> str:
+    """Key for a plan-form widget, e.g. ``plan_task@2``.
+
+    The number changes with :func:`new_plan_form`. A Streamlit widget with a key keeps its
+    identity when its default changes, so the browser would keep showing (and send back)
+    the old choice; a new key makes the browser build a fresh widget with the new default.
+    """
+    return f"plan_{name}@{get('plan_form', 0)}"
+
+
+def new_plan_form() -> None:
+    """Show a freshly drafted or loaded plan: drop the old form's values, use new keys."""
+    for key in [k for k in st.session_state if str(k).startswith("plan_") and "@" in str(k)]:
+        del st.session_state[key]
+    st.session_state["plan_form"] = get("plan_form", 0) + 1
+
+
 @st.cache_resource(show_spinner=False)
 def llm() -> tuple[LLMClient | None, str | None]:
     return get_llm(get_settings())

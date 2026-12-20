@@ -25,6 +25,13 @@ PAGES = [
 ]
 
 
+def _plan_key(at: AppTest, name: str) -> str:
+    """The Assistant form's widget key, as ``ui.state.plan_key`` builds it."""
+    # AppTest session state has no .get()
+    version = at.session_state["plan_form"] if "plan_form" in at.session_state else 0  # noqa: SIM401
+    return f"plan_{name}@{version}"
+
+
 def _app() -> AppTest:
     return AppTest.from_file(APP, default_timeout=30)
 
@@ -46,8 +53,8 @@ def test_assistant_flow(wine_df, wine_profile):
     at.text_area(key="question").input("Predict the wine class based on its chemistry")
     next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
-    assert at.selectbox(key="plan_task").value == "classification"
-    assert at.selectbox(key="plan_target").value == "class"
+    assert at.selectbox(key=_plan_key(at, "task")).value == "classification"
+    assert at.selectbox(key=_plan_key(at, "target")).value == "class"
     # Confirm and run: Mateos's engine isn't built yet, so we expect a clear message.
     next(b for b in at.button if b.label == "Confirm and run").click().run()
     assert not at.exception, at.exception
@@ -97,7 +104,7 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     at.text_area(key="question").input("Are there natural groups of wines?")
     next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
-    assert at.selectbox(key="plan_task").value == "unsupervised"
+    assert at.selectbox(key=_plan_key(at, "task")).value == "unsupervised"
     features = next(m for m in at.multiselect if m.label == "Input columns").value
     assert "class" not in features and len(features) == 13
 
@@ -232,7 +239,7 @@ def test_assistant_invalid_plan_is_readable():
 
     at = _with_data(pd.DataFrame({"a": range(30), "y": ["p", "q"] * 15}))
     at.switch_page("app_pages/06_assistant.py").run()
-    at.selectbox(key="plan_task").set_value("classification").run()  # no target picked
+    at.selectbox(key=_plan_key(at, "task")).set_value("classification").run()  # no target picked
     next(b for b in at.button if b.label == "Confirm and run").click().run()
     assert not at.exception, at.exception
     errors = [e.value for e in at.error]
@@ -245,8 +252,8 @@ def test_assistant_class_with_one_member_shows_hint():
 
     at = _with_data(pd.DataFrame({"a": range(30), "y": ["p"] * 29 + ["q"]}))
     at.switch_page("app_pages/06_assistant.py").run()
-    at.selectbox(key="plan_task").set_value("classification").run()
-    at.selectbox(key="plan_target").set_value("y").run()
+    at.selectbox(key=_plan_key(at, "task")).set_value("classification").run()
+    at.selectbox(key=_plan_key(at, "target")).set_value("y").run()
     next(b for b in at.button if b.label == "Confirm and run").click().run()
     assert not at.exception, at.exception
     assert at.session_state["analysis"].status == "error"
@@ -380,3 +387,90 @@ def test_reports_page_offers_pdf(wine_df, wine_profile):
     assert not at.exception, at.exception
     labels = [b.proto.label for b in at.get("download_button")]
     assert "Download HTML report" in labels and "Download PDF report" in labels
+
+
+@pytest.mark.parametrize(
+    ("task", "page"),
+    [
+        ("classification", "model_arena"),
+        ("regression", "model_arena"),
+        ("unsupervised", "clusters"),
+        ("statistics", "analysis"),
+        (None, "model_arena"),
+    ],
+)
+def test_results_page_matches_task(task, page):
+    """Regression: the Overview's "Review the results" step always pointed to Model arena."""
+    from ui import nav
+
+    assert nav.results_page(task) == page
+
+
+def test_overview_links_clustering_results_to_cluster_explorer(wine_df, wine_profile):
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="unsupervised", features=["alcohol", "proline"], confirmed=True)
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = execute_plan(wine_df, plan, wine_profile)
+    at.run()
+    assert not at.exception, at.exception
+    links = [link.proto.page for link in at.get("page_link")]  # URL names, via app.py
+    assert "clusters" in links and "model_arena" not in links
+
+
+def test_assistant_form_shows_loaded_experiment(wine_df, wine_profile):
+    """Regression: after loading a saved experiment the form kept its defaults."""
+    from doom.agent.experiments import save_experiment
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(
+        task="classification",
+        target="class",
+        features=["alcohol", "proline", "flavanoids"],
+        models=["decision_tree"],
+        metric="accuracy",
+        test_size=0.3,
+        cv_folds=3,
+        random_state=7,
+        confirmed=True,
+    )
+    data = save_experiment(execute_plan(wine_df, plan, wine_profile))
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("app_pages/06_assistant.py").run()
+    _upload_and_load(at, data)
+    assert not at.exception, at.exception
+    assert at.selectbox(key=_plan_key(at, "task")).value == "classification"
+    assert at.selectbox(key=_plan_key(at, "target")).value == "class"
+    assert at.multiselect(key=_plan_key(at, "features_class")).value == plan.features
+    assert at.multiselect(key=_plan_key(at, "models_classification")).value == ["decision_tree"]
+    assert at.selectbox(key=_plan_key(at, "metric_classification")).value == "accuracy"
+    assert at.slider(key=_plan_key(at, "test_size")).value == 0.3
+    assert at.number_input(key=_plan_key(at, "cv")).value == 3
+    assert at.number_input(key=_plan_key(at, "seed")).value == 7
+    assert any("saved experiment" in c.value for c in at.caption)
+
+
+def test_each_draft_gets_fresh_form_widgets(wine_df, wine_profile):
+    """Regression: a keyed widget kept its identity across drafts, so a real browser kept
+    showing (and sent back) the previous analysis type. Each draft must use new keys."""
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("app_pages/06_assistant.py").run()
+    first = _plan_key(at, "task")
+    at.text_area(key="question").input("Are there natural groups of wines?")
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
+    second = _plan_key(at, "task")
+    assert second != first
+    assert at.selectbox(key=second).value == "unsupervised"
+    at.text_area(key="question").input("Describe the dataset")
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
+    assert _plan_key(at, "task") != second
+    assert at.selectbox(key=_plan_key(at, "task")).value == "statistics"

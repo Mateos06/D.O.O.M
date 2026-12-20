@@ -169,3 +169,35 @@ def test_pdf_without_reportlab_explains(monkeypatch, wine_df, wine_profile):
         generate_report(analysis, "pdf")
     assert "requirements.txt" in info.value.hint
     assert generate_report(analysis).startswith(b"<!DOCTYPE html>")  # HTML still works
+
+
+def test_pdf_shows_non_latin_column_names():
+    """Regression: Helvetica has no Greek or Cyrillic, so such names showed as boxes."""
+    from reportlab.pdfbase import pdfmetrics
+
+    from doom.reporting.pdf import FONT, FONT_BOLD
+
+    names = ["Ωμέγα", "вино", "çelësi_ë"]
+    df = pd.DataFrame({n: [1.0, 2.0, 3.0, 4.0, 5.0 + i] for i, n in enumerate(names)})
+    profile = make_profile(df)
+    plan = TaskPlan(task="statistics", confirmed=True)
+    analysis = execute_plan(df, plan, profile, engines={"statistics": run_statistics})
+    pdf = generate_report(analysis, "pdf")
+    assert pdf.startswith(b"%PDF")
+    assert b"+DejaVuSans" in pdf and b"+DejaVuSans-Bold" in pdf  # embedded, subset
+    paragraphs = [f for f in _story(analysis) if isinstance(f, Paragraph)]
+    assert {f.style.fontName for f in paragraphs} <= {FONT, FONT_BOLD}
+    for font in (FONT, FONT_BOLD):
+        glyphs = pdfmetrics.getFont(font).face.charToGlyph
+        assert all(ord(ch) in glyphs for name in names for ch in name), font
+    assert all(name in _text(analysis) for name in names)
+
+
+def test_pdf_statistics_numbers_fit_narrow_columns():
+    from doom.reporting.pdf import _stat
+
+    assert _stat(None) == ""
+    assert _stat(99170.0) == "99,170"
+    assert _stat(-12345.6) == "-12,346"
+    assert _stat(2.33614) == "2.336"
+    assert _stat(1234567.0) == "1.235e+06"

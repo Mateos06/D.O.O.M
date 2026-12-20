@@ -43,6 +43,10 @@ with st.expander("Load a saved experiment"):
         except DoomValidationError as exc:
             show_error(exc)
         else:
+            # Show the saved plan in the form below, exactly like a freshly drafted one.
+            state.clear_from("proposal")
+            state.new_plan_form()
+            st.session_state["proposal"] = restored.proposal
             state.set_plan(restored.analysis.plan)
             state.set_analysis(restored.analysis)
             check = restored.check
@@ -61,12 +65,12 @@ with st.form("ask"):
 if asked:
     with st.spinner("Reading your question…"):
         state.clear_from("proposal")
-        for key in [k for k in st.session_state if str(k).startswith("plan_")]:
-            del st.session_state[key]
+        state.new_plan_form()
         st.session_state["proposal"] = interpret_question(question, profile, llm)
 
 proposal: PlanProposal | None = state.get("proposal")
 draft = proposal.plan if proposal else None
+defaults = draft if draft else TaskPlan(task="statistics", random_state=settings.seed)
 if proposal:
     for note in proposal.notes:
         st.caption(note)
@@ -85,7 +89,7 @@ task = st.selectbox(
     tasks,
     format_func=TASK_LABELS.get,
     index=tasks.index(draft.task) if draft else 0,
-    key="plan_task",
+    key=state.plan_key("task"),
 )
 
 target = None
@@ -100,7 +104,7 @@ if task in ("classification", "regression"):
         options,
         index=options.index(default_target) if default_target in options else None,
         placeholder="Choose a column",
-        key="plan_target",
+        key=state.plan_key("target"),
     )
 
 features = None
@@ -114,7 +118,7 @@ if task != "statistics":
         "Input columns",
         [c for c in profile.columns if c != target],
         default=proposed,
-        key=f"plan_features_{target}",
+        key=state.plan_key(f"features_{target}"),
         help="ID-like, text, date and constant columns are left out by default.",
     )
 
@@ -124,9 +128,9 @@ if task in MODELS:
     models = c1.multiselect(
         "Candidate models",
         MODELS[task],
-        default=list(MODELS[task]),
+        default=draft.models if draft and draft.task == task and draft.models else MODELS[task],
         format_func=model_name,
-        key=f"plan_models_{task}",
+        key=state.plan_key(f"models_{task}"),
         help="The baseline is always added automatically.",
     )
 if task in METRICS:
@@ -137,17 +141,34 @@ if task in METRICS:
         opts,
         index=opts.index(default_metric) if default_metric in opts else 0,
         format_func=metric_name,
-        key=f"plan_metric_{task}",
+        key=state.plan_key(f"metric_{task}"),
     )
 
 with st.expander("Validation settings"):
     s1, s2, s3 = st.columns(3)
-    test_size = s1.slider("Test set share", 0.1, 0.5, 0.2, 0.05, key="plan_test_size")
-    cv_folds = s2.number_input("CV folds", 2, settings.max_cv_folds, 5, key="plan_cv")
-    seed = s3.number_input("Random seed", 0, 2**31 - 1, settings.seed, key="plan_seed")
+    test_size = s1.slider(
+        "Test set share", 0.1, 0.5, defaults.test_size, 0.05, key=state.plan_key("test_size")
+    )
+    cv_folds = s2.number_input(
+        "CV folds",
+        2,
+        settings.max_cv_folds,
+        min(defaults.cv_folds, settings.max_cv_folds),
+        key=state.plan_key("cv"),
+    )
+    seed = s3.number_input(
+        "Random seed", 0, 2**31 - 1, defaults.random_state, key=state.plan_key("seed")
+    )
     k_range = (2, 8)
     if task == "unsupervised":
-        k_range = st.slider("Numbers of clusters to try", 2, settings.max_k, (2, 8), key="plan_k")
+        lo, hi = defaults.k_range
+        k_range = st.slider(
+            "Numbers of clusters to try",
+            2,
+            settings.max_k,
+            (min(lo, settings.max_k), min(hi, settings.max_k)),
+            key=state.plan_key("k"),
+        )
 
 if st.button("Confirm and run", type="primary"):
     try:
