@@ -1,0 +1,43 @@
+name: Bug
+description: Something in the app or an engine doesn't work as it should.
+labels: [bug]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - P0 - crash, wrong numbers or data loss
+        - P1 - a main flow is blocked or misleading
+        - P2 - annoying, but there's a workaround
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The page or function, e.g. "Assistant page" or "doom.ml.run_experiment".
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which dataset (a benchmark if possible, never private data), the question or plan, and what you clicked.
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What happened instead. Paste the error message; leave out API keys and private data.
+    validations:
+      required: true
