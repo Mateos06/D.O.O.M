@@ -576,8 +576,71 @@ def test_eda_report_integration(monkeypatch):
         assert title in report
 
 
-def test_data_analysis_page(wine_df):
-    """Verify statistical analysis and EDA chart generation."""
+def test_data_analysis_page(wine_df, wine_classifier):
+    """Generate EDA without replacing the Assistant model, charts or what-if row."""
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from doom.agent.orchestrator import execute_plan
+    from doom.data import profile_dataset
+    from tests.conftest import make_experiment
+
+    profile = profile_dataset(wine_df)
+    pipe, features = wine_classifier
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    model_result = make_experiment(
+        fitted_pipeline=pipe,
+        feature_names=list(features.columns),
+    )
+    assistant_analysis = execute_plan(
+        wine_df,
+        plan,
+        profile,
+        engines={"classification": lambda df, p: model_result},
+    )
+    assert assistant_analysis.status in ("ok", "warning")
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    app = AppTest.from_file(app_path, default_timeout=30)
+
+    app.session_state["df"] = wine_df
+    app.session_state["profile"] = profile
+    app.session_state["plan"] = plan
+    app.session_state["analysis"] = assistant_analysis
+    app.session_state["figures"] = [("Assistant chart", "preserved")]
+    app.session_state["sim_base"] = {"alcohol": 13.0}
+
+    app.run()
+    app.switch_page("app_pages/02_analysis.py").run()
+
+    assert not app.exception
+    app.button(key="doom_run_statistics").click().run()
+    assert not app.exception
+
+    analysis = app.session_state["doom_eda_analysis"]
+    assert analysis.task == "statistics"
+    assert analysis.status in ("ok", "warning")
+    assert analysis.results is not None
+
+    app.button(key="doom_generate_charts").click().run()
+    assert not app.exception
+
+    figures = dict(app.session_state["doom_eda_figures"])
+    assert "Missing values" in figures
+    assert "Correlation heatmap" in figures
+    assert any(title.startswith("Histogram:") for title in figures)
+    assert any(title.startswith("Box plot:") for title in figures)
+
+    assert app.session_state["plan"] == plan
+    assert app.session_state["analysis"].task == "classification"
+    assert app.session_state["analysis"].results.fitted_pipeline is pipe
+    assert app.session_state["figures"] == [("Assistant chart", "preserved")]
+    assert app.session_state["sim_base"] == {"alcohol": 13.0}
+
+
+def test_replacing_csv_clears_local_eda(wine_df):
+    """Replacing a CSV removes the independent EDA and preprocessing draft."""
     from pathlib import Path
 
     from streamlit.testing.v1 import AppTest
@@ -585,40 +648,33 @@ def test_data_analysis_page(wine_df):
     from doom.data import profile_dataset
 
     profile = profile_dataset(wine_df)
-
     app_path = Path(__file__).resolve().parents[1] / "app.py"
     app = AppTest.from_file(app_path, default_timeout=30)
-
     app.session_state["df"] = wine_df
     app.session_state["profile"] = profile
 
+    keys = (
+        "doom_eda_analysis",
+        "doom_eda_figures",
+        "doom_eda_chart_analysis",
+        "doom_eda_source",
+        "doom_preprocessing_draft",
+    )
+    for key in keys:
+        app.session_state[key] = "old dataset"
+
     app.run()
-    app.switch_page("app_pages/02_analysis.py").run()
+    app.switch_page("app_pages/01_dataset.py").run()
+    app.file_uploader(key="doom_dataset_upload").upload(
+        "new.csv", b"Age,Salary\n20,800\n30,1200", "text/csv"
+    ).run()
+    app.button(key="doom_load_dataset").click().run()
 
     assert not app.exception
-
-    app.button(key="doom_run_statistics").click().run()
-
-    assert not app.exception
-
-    analysis = app.session_state["analysis"]
-
-    assert analysis.task == "statistics"
-    assert analysis.status in ("ok", "warning")
-    assert analysis.results is not None
-
-    app.button(key="doom_generate_charts").click().run()
-
-    assert not app.exception
-
-    figures = dict(app.session_state["figures"])
-
-    assert "Missing values" in figures
-    assert "Correlation heatmap" in figures
-
-    assert any(title.startswith("Histogram:") for title in figures)
-
-    assert any(title.startswith("Box plot:") for title in figures)
+    assert not app.error
+    assert app.session_state["profile"].columns == ["Age", "Salary"]
+    for key in keys:
+        assert key not in app.session_state
 
 
 def test_dataset_change_clears_results(monkeypatch):

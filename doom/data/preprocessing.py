@@ -77,3 +77,46 @@ def build_preprocessor(
         transformers.append(("categorical", categorical_pipeline, categorical))
 
     return ColumnTransformer(transformers=transformers, remainder="drop")
+
+
+def prepare_preprocessing_configuration(
+    feature_schema: FeatureSchema,
+    selected_features: list[str],
+    settings: PreprocessSettings,
+) -> FeatureSchema:
+    """Validate the selected inputs and return a new, unfitted configuration.
+
+    The original schema is unchanged. No data is fitted or transformed.
+    """
+    usable = feature_schema.usable_features()
+    selected = set(selected_features)
+
+    if len(selected) != len(selected_features):
+        raise DoomValidationError(
+            "Duplicate features selected.",
+            "Select each feature only once.",
+        )
+
+    invalid = selected - set(usable)
+    if invalid:
+        raise DoomValidationError(
+            f"Unavailable features: {', '.join(sorted(invalid))}.",
+            "Select only usable numerical, categorical or boolean columns.",
+        )
+
+    selected_schema = feature_schema.model_copy(
+        update={
+            "numeric": [column for column in feature_schema.numeric if column in selected],
+            "categorical": [column for column in feature_schema.categorical if column in selected],
+            "boolean": [column for column in feature_schema.boolean if column in selected],
+            "excluded": [
+                *feature_schema.excluded,
+                *[column for column in usable if column not in selected],
+            ],
+        },
+        deep=True,
+    )
+
+    # Validate the configuration by constructing the transformer, without fitting.
+    build_preprocessor(selected_schema, settings)
+    return selected_schema

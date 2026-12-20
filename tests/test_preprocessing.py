@@ -12,7 +12,7 @@ from doom.contracts import (
     FeatureSchema,
     PreprocessSettings,
 )
-from doom.data import build_preprocessor
+from doom.data import build_preprocessor, prepare_preprocessing_configuration
 
 
 def test_preprocessor_unfitted():
@@ -203,3 +203,68 @@ def test_preprocessing_page(wine_df):
     draft = app.session_state["doom_preprocessing_draft"]
 
     assert removed_feature in draft["schema"].numeric
+
+
+def test_prepare_preprocessing_configuration(monkeypatch):
+    """Select features without modifying the source schema or fitting a transformer."""
+    from doom.data import preprocessing
+
+    schema = FeatureSchema(
+        numeric=["Age", "Salary"],
+        categorical=["City"],
+        boolean=["Active"],
+        id_like=["ID"],
+        excluded=["Constant"],
+    )
+    settings = PreprocessSettings(numeric_impute="mean", scale=False)
+    transformers = []
+    original_builder = preprocessing.build_preprocessor
+
+    def record_builder(selected_schema, selected_settings):
+        assert selected_settings == settings
+        transformer = original_builder(selected_schema, selected_settings)
+        transformers.append(transformer)
+        return transformer
+
+    monkeypatch.setattr(preprocessing, "build_preprocessor", record_builder)
+
+    selected = prepare_preprocessing_configuration(
+        schema,
+        ["Age", "Active"],
+        settings,
+    )
+
+    assert selected.numeric == ["Age"]
+    assert selected.categorical == []
+    assert selected.boolean == ["Active"]
+    assert selected.id_like == ["ID"]
+    assert selected.excluded == ["Constant", "Salary", "City"]
+    assert schema.numeric == ["Age", "Salary"]
+    assert schema.categorical == ["City"]
+    assert schema.excluded == ["Constant"]
+    assert len(transformers) == 1
+    assert not hasattr(transformers[0], "transformers_")
+
+
+@pytest.mark.parametrize(
+    "features",
+    [
+        pytest.param([], id="empty"),
+        pytest.param(["Unknown"], id="unknown"),
+        pytest.param(["ID"], id="identifier"),
+        pytest.param(["Age", "Age"], id="duplicate"),
+    ],
+)
+def test_invalid_preprocessing_configuration(features):
+    """Reject empty, unknown, excluded and duplicate feature selections."""
+    schema = FeatureSchema(numeric=["Age"], id_like=["ID"])
+
+    with pytest.raises(DoomValidationError) as error:
+        prepare_preprocessing_configuration(
+            schema,
+            features,
+            PreprocessSettings(),
+        )
+
+    assert error.value.message
+    assert error.value.hint

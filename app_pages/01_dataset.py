@@ -1,7 +1,5 @@
 """Dataset page: upload, preview and dataset profiling."""
 
-from pathlib import Path
-
 import streamlit as st
 
 from doom.config import get_settings
@@ -165,7 +163,7 @@ def render_upload() -> None:
     if st.button(
         "Load dataset",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         disabled=uploaded_file is None,
         key="doom_load_dataset",
     ):
@@ -176,7 +174,21 @@ def render_upload() -> None:
                     max_bytes=settings.max_upload_mb * 1024 * 1024,
                 )
 
+                previous_profile = state.get("profile")
                 state.set_dataset(df, profile)
+
+                if (
+                    previous_profile is None
+                    or previous_profile.dataset_hash != profile.dataset_hash
+                ):
+                    for key in (
+                        "doom_eda_analysis",
+                        "doom_eda_figures",
+                        "doom_eda_chart_analysis",
+                        "doom_eda_source",
+                        "doom_preprocessing_draft",
+                    ):
+                        st.session_state.pop(key, None)
 
         except DoomValidationError as exc:
             show_error(exc)
@@ -194,14 +206,6 @@ if df is None or profile is None:
     left, center, right = st.columns([1, 1.8, 1])
 
     with center:
-        logo = Path(__file__).resolve().parents[1] / "internal" / "doom_logo.webp"
-
-        if logo.exists():
-            _, logo_col, _ = st.columns([1, 2, 1])
-
-            with logo_col:
-                st.image(str(logo), use_container_width=True)
-
         st.markdown(
             """
             <div class="doom-hero">
@@ -259,7 +263,7 @@ with preview_tab:
     st.dataframe(
         df.head(50),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
         height=380,
     )
 
@@ -280,7 +284,7 @@ with columns_tab:
     st.dataframe(
         column_information,
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
         height=380,
     )
 

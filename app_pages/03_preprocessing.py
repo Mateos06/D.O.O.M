@@ -6,7 +6,7 @@ from doom.contracts import (
     DoomValidationError,
     PreprocessSettings,
 )
-from doom.data import build_preprocessor
+from doom.data import prepare_preprocessing_configuration
 from ui import nav, state
 from ui.common import need_dataset, show_error
 
@@ -182,7 +182,7 @@ with st.form(f"doom_preprocessing_{dataset_hash}"):
 
     st.caption("Check or uncheck the features you want to include.")
 
-    selected_features = {}
+    selected_features = []
 
     feature_groups = [
         ("Numerical columns", "numeric", schema.numeric),
@@ -191,8 +191,6 @@ with st.form(f"doom_preprocessing_{dataset_hash}"):
     ]
 
     for title, group, available in feature_groups:
-        selected_features[group] = []
-
         # Hide empty feature groups
         if not available:
             continue
@@ -212,11 +210,7 @@ with st.form(f"doom_preprocessing_{dataset_hash}"):
                 )
 
                 if checked:
-                    selected_features[group].append(feature)
-
-    numeric_features = selected_features["numeric"]
-    categorical_features = selected_features["categorical"]
-    boolean_features = selected_features["boolean"]
+                    selected_features.append(feature)
 
     submitted = st.form_submit_button(
         "Validate configuration",
@@ -232,23 +226,10 @@ if submitted:
         scale=scale,
     )
 
-    selected_schema = schema.model_copy(
-        update={
-            "numeric": numeric_features,
-            "categorical": categorical_features,
-            "boolean": boolean_features,
-            "excluded": [
-                *schema.excluded,
-                *[column for column in schema.numeric if column not in numeric_features],
-                *[column for column in schema.categorical if column not in categorical_features],
-                *[column for column in schema.boolean if column not in boolean_features],
-            ],
-        }
-    )
-
     try:
-        build_preprocessor(
-            selected_schema,
+        selected_schema = prepare_preprocessing_configuration(
+            schema,
+            selected_features,
             settings,
         )
 
@@ -325,7 +306,8 @@ if draft is not None:
 
     st.info(
         "This configuration is saved as a draft. "
-        "It is not yet applied automatically to model experiments."
+        "It is not yet applied automatically to model experiments. "
+        "Choose model input columns on the Assistant page."
     )
 
 st.caption(

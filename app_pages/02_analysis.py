@@ -116,13 +116,39 @@ if st.button(
         source="manual",
     )
 
-    state.set_plan(plan)
-
     with st.spinner("Analysing dataset..."):
         analysis = execute_plan(df, plan, profile)
-        state.set_analysis(analysis)
+        st.session_state["doom_eda_analysis"] = analysis
+        st.session_state["doom_eda_source"] = "Data analysis"
+        st.session_state.pop("doom_eda_figures", None)
+        st.session_state.pop("doom_eda_chart_analysis", None)
 
-analysis = state.get("analysis")
+# Keep local EDA independent of the Assistant's experiment.
+local_analysis = state.get("doom_eda_analysis")
+assistant_analysis = state.get("analysis")
+available_analyses = {}
+
+if local_analysis is not None and local_analysis.profile.dataset_hash == profile.dataset_hash:
+    available_analyses["Data analysis"] = local_analysis
+
+if (
+    assistant_analysis is not None
+    and assistant_analysis.task == "statistics"
+    and assistant_analysis.profile.dataset_hash == profile.dataset_hash
+):
+    available_analyses["Assistant"] = assistant_analysis
+
+analysis = None
+if len(available_analyses) > 1:
+    source = st.radio(
+        "Analysis source",
+        list(available_analyses),
+        horizontal=True,
+        key="doom_eda_source",
+    )
+    analysis = available_analyses[source]
+elif available_analyses:
+    analysis = next(iter(available_analyses.values()))
 
 if (
     analysis is None
@@ -153,14 +179,13 @@ if st.button(
     key="doom_generate_charts",
 ):
     with st.spinner("Generating visualizations..."):
-        figures = eda_figures(df, profile, result)
+        st.session_state["doom_eda_figures"] = eda_figures(df, profile, result)
+        st.session_state["doom_eda_chart_analysis"] = analysis
 
-        state.clear_from("figures")
-
-        for title, figure in figures:
-            state.add_figure(title, figure)
-
-figures = dict(state.get("figures", []))
+if state.get("doom_eda_chart_analysis") is analysis:
+    figures = dict(state.get("doom_eda_figures", []))
+else:
+    figures = {}
 
 # Analysis workspace
 distributions, statistics, correlations, quality = st.tabs(
@@ -276,4 +301,5 @@ with quality:
 st.divider()
 
 nav.link("preprocessing", "Continue to preprocessing")
-nav.link("reports", "Go to reports")
+nav.link("reports", "Go to Assistant reports")
+st.caption("Reports use the analysis from the Assistant, not the independent EDA result.")
