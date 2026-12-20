@@ -11,17 +11,26 @@ Team: Reina Qose · Mateos Sharka · Blevis Allushi.
 
 | Area | Owner | State |
 |---|---|---|
-| Assistant (question → plan → confirm), orchestrator, what-if simulator, explanations, HTML report, app shell, CI | Blevis Allushi | Built, with offline tests |
-| Shared contracts (`doom/contracts.py`) | All three | Draft, under team review |
-| Data: loading, profiling, statistics, preprocessing, data pages | Reina Qose | Not started |
-| Models: experiments, clustering, model pages | Mateos Sharka | Not started |
+| Shared contracts (`doom/contracts.py`) | All three | Agreed |
+| Data: loading, profiling, statistics, preprocessing | Reina Qose | Built, with tests |
+| Data pages (Dataset, Data analysis, Preprocessing) and EDA charts | Reina Qose | In progress |
+| Models: experiments with baselines, clustering, model charts, Model Arena and Cluster Explorer | Mateos Sharka | Built, with tests; [benchmarks](docs/benchmarks.md) reproduced |
+| Assistant (question → plan → confirm), orchestrator, what-if simulator, explanations, HTML report, app shell, CI | Blevis Allushi | Built, with tests |
 
-Until the data and model engines land, the app opens and every page renders, but you can't load a CSV yet; the Assistant explains which engine it's waiting for.
+The full flow (CSV → plan → run → results → report) works end to end in the test suite on
+both benchmarks, without an LLM. In the app, the Dataset page is still being finished, so
+you can't upload a CSV there yet.
 
 ## Documents
 
-- [`AGENTS.md`](AGENTS.md): rules for AI coding agents (any model or tool)
-- The project knowledge base, roadmap and walkthrough are internal to the team and are not stored in this repository.
+| Document | For |
+|---|---|
+| [User guide](docs/user_guide.md) | Using the app, step by step |
+| [Architecture](docs/architecture.md) | How the parts fit together, and the safety rules built in |
+| [Methodology](docs/methodology.md) | How models are trained, compared and evaluated |
+| [Benchmarks](docs/benchmarks.md) | Reproduced results on the two UCI benchmarks |
+| [Benchmark datasets](datasets/benchmarks/README.md) | Sources, licence and download |
+| [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents (any model or tool) |
 
 ## How to run
 
@@ -41,6 +50,12 @@ python -m pip install -r requirements.txt
 
 Streamlit opens the app in your browser (usually http://localhost:8501). Stop it with Ctrl+C.
 
+To try it on the benchmarks, download them first (UCI Wine and White Wine Quality, CC BY 4.0):
+
+```bash
+python datasets/benchmarks/download.py
+```
+
 No LLM API key is needed: the app runs fully with `DOOM_LLM_PROVIDER=none`.
 To let the assistant use Claude, install `requirements-llm.txt`, copy `.env.example` to `.env`, set `DOOM_LLM_PROVIDER=anthropic`, and sign in with `ant auth login` (or set `ANTHROPIC_API_KEY`).
 
@@ -53,5 +68,9 @@ To let the assistant use Claude, install `requirements-llm.txt`, copy `.env.exam
 | `doom/agent/` | LLM layer, intent rules, planner, orchestrator, explanations |
 | `doom/decision/` | What-if simulator |
 | `doom/reporting/` | HTML report |
-| `doom/data/`, `doom/ml/` | Data and model engines (coming) |
+| `doom/data/` | Data engine: loading, profiling, statistics, preprocessing |
+| `doom/ml/`, `doom/visualization/` | Model engine and charts |
+| `datasets/benchmarks/` | Benchmark download script and sources |
+| `notebooks/` | Benchmark notebook |
+| `docs/` | User guide, architecture, methodology, benchmarks |
 | `tests/` | Offline test suite |
