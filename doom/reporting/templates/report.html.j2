@@ -97,9 +97,9 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-
   </table></div>
 
   {% if importance %}
-  <h2>Feature importance ({{ experiment.importance_kind }})</h2>
+  <h2>Feature importance ({{ importance_label|lower }})</h2>
   <div class="scroll"><table>
-    <tr><th>Feature</th><th>Importance</th></tr>
+    <tr><th>Feature</th><th>{{ importance_label }}</th></tr>
     {% for name, v in importance %}<tr><td>{{ name }}</td><td class="num">{{ "%.4f"|format(v) }}</td></tr>{% endfor %}
   </table></div>
   {% endif %}

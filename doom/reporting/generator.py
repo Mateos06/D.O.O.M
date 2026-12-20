@@ -14,7 +14,7 @@ import pandas as pd
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from doom import __version__
-from doom.agent.explanations import explain, fmt, metric_name, model_name
+from doom.agent.explanations import explain, fmt, importance_label, metric_name, model_name
 from doom.contracts import (
     LOWER_IS_BETTER,
     METRICS,
@@ -138,6 +138,7 @@ def generate_report(
         statistics=statistics,
         metric_rows=metric_rows,
         importance=importance,
+        importance_label=importance_label(experiment) if experiment else None,
         explanations=explanations if explanations is not None else explain(analysis),
         figures=_figures_html(default_figures(analysis, data) if figures is None else figures),
         run_metadata=run_metadata,

@@ -8,7 +8,7 @@ from textwrap import wrap
 
 import plotly.graph_objects as go
 
-from doom.agent.explanations import IMPORTANCE_CAVEAT, metric_name, model_name
+from doom.agent.explanations import importance_caveat, importance_label, metric_name, model_name
 from doom.contracts import LOWER_IS_BETTER, ClusteringResult, ExperimentResult
 
 _MODEL_COLOR = "#2563a6"
@@ -86,7 +86,7 @@ def experiment_figures(result: ExperimentResult) -> list[tuple[str, go.Figure]]:
 def _importance_figure(result: ExperimentResult) -> go.Figure:
     importance = result.feature_importance or {}
     highest = sorted(importance.items(), key=lambda item: abs(item[1]), reverse=True)[:10]
-    caveat = IMPORTANCE_CAVEAT.get(result.importance_kind or "", "")
+    caveat = importance_caveat(result)
     note = f"{caveat} Feature importance measures association, not causation.".strip()
     figure = go.Figure(
         go.Bar(
@@ -98,11 +98,7 @@ def _importance_figure(result: ExperimentResult) -> go.Figure:
     )
     figure.update_layout(
         template="plotly_white",
-        xaxis_title={
-            "coefficient": "Coefficient",
-            "impurity": "Impurity-based importance",
-            "permutation": "Decrease in score",
-        }.get(result.importance_kind or "", "Importance"),
+        xaxis_title=importance_label(result),
         yaxis={"autorange": "reversed", "automargin": True},
         margin={"b": 130},
     )
