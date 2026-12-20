@@ -100,3 +100,35 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     assert at.selectbox(key="plan_task").value == "unsupervised"
     features = next(m for m in at.multiselect if m.label == "Input columns").value
     assert "class" not in features and len(features) == 13
+
+
+# AppTest's switch_page runs a page file directly, without app.py, so the safety-net
+# tests below use the default page (Overview), which does go through app.py.
+
+
+def test_page_bug_shows_message_not_traceback(wine_df, wine_profile):
+    """A-09: an unexpected error on a page is caught by app.py and shown as a message."""
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["analysis"] = "not an analysis"  # makes the Overview page fail
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Something went wrong" in e.value for e in at.error)
+    assert not any("Traceback" in str(e.value) for e in at.error)
+
+
+def test_validation_error_escaping_a_page_is_shown(monkeypatch):
+    """A-09: a DoomValidationError a page forgot to catch shows its message and hint."""
+    from doom.contracts import DoomValidationError
+    from ui import nav
+
+    def boom(*args, **kwargs):
+        raise DoomValidationError("That step can't be used.", "Try another one.")
+
+    monkeypatch.setattr(nav, "link", boom)
+    at = _app()
+    at.run()
+    assert not at.exception, at.exception
+    assert any("can't be used" in e.value for e in at.error)
+    assert any("Try another one." in c.value for c in at.caption)

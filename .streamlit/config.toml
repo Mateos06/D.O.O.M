@@ -1,0 +1,3 @@
+# Never show raw tracebacks in the browser (A-09). Errors still go to the terminal log.
+[client]
+showErrorDetails = "none"

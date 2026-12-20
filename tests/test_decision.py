@@ -257,6 +257,16 @@ def test_report_html(wine_df, wine_profile):
     assert "scikit-learn 1.10.0" in html and "Limitations" in html
 
 
+def test_report_builds_its_own_charts(wine_df, wine_profile):
+    """A-07: the report has the model charts even if no chart page was opened."""
+    analysis = _analysis(wine_df, wine_profile, make_experiment())
+    html = generate_report(analysis).decode()
+    assert "<h2>Cross-validation leaderboard</h2>" in html
+    assert html.count('class="plotly-graph-div"') >= 1
+    assert '<script src="https://cdn.plot.ly' not in html  # works offline
+    assert 'class="plotly-graph-div"' not in generate_report(analysis, figures=[]).decode()
+
+
 def test_report_for_error_and_pdf(wine_df, wine_profile):
     analysis = execute_plan(wine_df, _plan(task="statistics", confirmed=False), wine_profile)
     assert b"could not run" in generate_report(analysis)

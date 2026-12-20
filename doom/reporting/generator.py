@@ -36,6 +36,22 @@ _env.filters["model_name"] = model_name
 _env.filters["fmt"] = fmt
 
 
+def default_figures(analysis: AnalysisResult) -> list[tuple[str, Any]]:
+    """The charts for ``analysis``, built from its result object.
+
+    The report builds these itself, so it has its charts whichever pages the user opened.
+    Statistics results have no charts until the EDA chart module (D-06) exists.
+    """
+    from doom.visualization.model_charts import clustering_figures, experiment_figures
+
+    r = analysis.results
+    if isinstance(r, ExperimentResult):
+        return experiment_figures(r)
+    if isinstance(r, ClusteringResult):
+        return clustering_figures(r)
+    return []
+
+
 def _figures_html(figures: list[tuple[str, Any]] | None) -> list[tuple[str, str]]:
     """Render Plotly figures to HTML snippets. Plotly.js is inlined once so the report
     works offline."""
@@ -58,7 +74,8 @@ def generate_report(
 ) -> bytes:
     """Return the report file's bytes.
 
-    ``figures`` are ``(title, plotly Figure)`` pairs from the chart modules.
+    ``figures`` are ``(title, plotly Figure)`` pairs. ``None`` (the default) builds them
+    from the result with :func:`default_figures`; pass ``[]`` for a report without charts.
     ``explanations`` defaults to the template explanations for ``analysis``.
     """
     if fmt == "pdf":
@@ -103,7 +120,7 @@ def generate_report(
         metric_rows=metric_rows,
         importance=importance,
         explanations=explanations if explanations is not None else explain(analysis),
-        figures=_figures_html(figures),
+        figures=_figures_html(default_figures(analysis) if figures is None else figures),
         run_metadata=run_metadata,
         generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         version=__version__,

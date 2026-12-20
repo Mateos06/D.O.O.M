@@ -14,6 +14,15 @@ def show_error(exc: DoomValidationError) -> None:
         st.caption(exc.hint)
 
 
+def show_unexpected_error() -> None:
+    """Message for a bug: the traceback goes to the server log, never to the page."""
+    st.error("Something went wrong on this page. It's a bug in D.O.O.M., not your data.")
+    st.caption(
+        "Try again, or go back a step. If it keeps happening, report it with the steps "
+        "that led here; the details are in the terminal that runs the app."
+    )
+
+
 def placeholder(owner: str, issues: str, what: str) -> None:
     """Stub content for a page whose owner hasn't built it yet."""
     st.info(f"{what}\n\nThis page is owned by **{owner}** ({issues}) and isn't built yet.")
