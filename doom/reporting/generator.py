@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import pandas as pd
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from doom import __version__
@@ -36,19 +37,34 @@ _env.filters["model_name"] = model_name
 _env.filters["fmt"] = fmt
 
 
-def default_figures(analysis: AnalysisResult) -> list[tuple[str, Any]]:
+def default_figures(
+    analysis: AnalysisResult, data: pd.DataFrame | None = None
+) -> list[tuple[str, Any]]:
     """The charts for ``analysis``, built from its result object.
 
     The report builds these itself, so it has its charts whichever pages the user opened.
-    Statistics results have no charts until the EDA chart module (D-06) exists.
+    Statistics charts (histograms, box plots) need the analysed ``data``; without it a
+    statistics report has no charts.
     """
-    from doom.visualization.model_charts import clustering_figures, experiment_figures
-
     r = analysis.results
     if isinstance(r, ExperimentResult):
+        from doom.visualization.model_charts import experiment_figures
+
         return experiment_figures(r)
     if isinstance(r, ClusteringResult):
+        from doom.visualization.model_charts import clustering_figures
+
         return clustering_figures(r)
+    if isinstance(r, StatisticsResult) and data is not None:
+        missing = [c for c in r.summary if c not in data.columns]
+        if missing:
+            raise DoomValidationError(
+                "The data doesn't match this analysis.",
+                "Run the analysis again on the current dataset.",
+            )
+        from doom.visualization.eda_charts import eda_figures
+
+        return eda_figures(data, analysis.profile, r)
     return []
 
 
@@ -71,11 +87,14 @@ def generate_report(
     fmt: Literal["html", "pdf"] = "html",  # noqa: A002 - matches the contract
     figures: list[tuple[str, Any]] | None = None,
     explanations: list[str] | None = None,
+    data: pd.DataFrame | None = None,
 ) -> bytes:
     """Return the report file's bytes.
 
     ``figures`` are ``(title, plotly Figure)`` pairs. ``None`` (the default) builds them
     from the result with :func:`default_figures`; pass ``[]`` for a report without charts.
+    ``data`` is the analysed DataFrame; statistics reports need it for their charts. It is
+    used only to draw charts, which hold aggregates (bin counts, quartiles), not rows.
     ``explanations`` defaults to the template explanations for ``analysis``.
     """
     if fmt == "pdf":
@@ -120,7 +139,7 @@ def generate_report(
         metric_rows=metric_rows,
         importance=importance,
         explanations=explanations if explanations is not None else explain(analysis),
-        figures=_figures_html(default_figures(analysis) if figures is None else figures),
+        figures=_figures_html(default_figures(analysis, data) if figures is None else figures),
         run_metadata=run_metadata,
         generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         version=__version__,

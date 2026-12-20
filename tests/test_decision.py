@@ -267,6 +267,23 @@ def test_report_builds_its_own_charts(wine_df, wine_profile):
     assert 'class="plotly-graph-div"' not in generate_report(analysis, figures=[]).decode()
 
 
+def test_statistics_report_includes_eda_charts(wine_df, wine_profile):
+    """A-07: with the data passed in, a statistics report has the D-06 EDA charts."""
+    from doom.data import run_statistics
+
+    plan = _plan(task="statistics", target=None, confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"statistics": run_statistics})
+    assert analysis.status != "error", analysis.error
+    html = generate_report(analysis, data=wine_df).decode()
+    assert "<h2>Histogram: alcohol</h2>" in html and "<h2>Box plot: alcohol</h2>" in html
+    assert "<h2>Correlation heatmap</h2>" in html and "<h2>Missing values</h2>" in html
+    assert '<script src="https://cdn.plot.ly' not in html  # works offline
+    # Without the data there are no charts, and a mismatched dataset is refused.
+    assert 'class="plotly-graph-div"' not in generate_report(analysis).decode()
+    with pytest.raises(DoomValidationError, match="doesn't match"):
+        generate_report(analysis, data=wine_df.drop(columns="alcohol"))
+
+
 def test_report_for_error_and_pdf(wine_df, wine_profile):
     analysis = execute_plan(wine_df, _plan(task="statistics", confirmed=False), wine_profile)
     assert b"could not run" in generate_report(analysis)

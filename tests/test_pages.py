@@ -132,3 +132,32 @@ def test_validation_error_escaping_a_page_is_shown(monkeypatch):
     assert not at.exception, at.exception
     assert any("can't be used" in e.value for e in at.error)
     assert any("Try another one." in c.value for c in at.caption)
+
+
+def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, wine_profile):
+    """A-07: the Reports page passes the dataset in, so statistics reports get charts."""
+    from doom.agent.orchestrator import execute_plan
+    from doom.data import run_statistics
+    from doom.reporting import generator
+
+    built = []
+    real = generator.generate_report
+
+    def spy(*args, **kwargs):
+        built.append(real(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(generator, "generate_report", spy)
+
+    plan = TaskPlan(task="statistics", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"statistics": run_statistics})
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    assert at.get("download_button"), "no download offered"
+    assert built and b"<h2>Correlation heatmap</h2>" in built[-1]
