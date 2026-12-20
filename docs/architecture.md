@@ -50,7 +50,7 @@ flowchart LR
 | Agent | `doom/agent/` (LLM layer, intent rules, planner, orchestrator, explanations, saved experiments) | Blevis Allushi | contracts, engines through the allow-list |
 | Decision | `doom/decision/simulator.py` | Blevis Allushi | contracts |
 | Reporting | `doom/reporting/` (HTML through Jinja2, PDF through ReportLab) | Blevis Allushi | contracts, explanations, chart modules |
-| App | `app.py`, `ui/`, `pages/` | Each page's owner; shell by Blevis | everything above |
+| App | `app.py`, `ui/`, `app_pages/` | Each page's owner; shell by Blevis | everything above |
 
 Nothing under `doom/` imports Streamlit, so the engines can be tested and reused without
 the app, and the planned move to a custom web front end only replaces the top layer.
@@ -114,4 +114,4 @@ displays what comes back. Pages link to each other through the registry in `ui/n
 | A metric | The model engine and `METRICS` in `doom/contracts.py` (a contract change) |
 | An LLM provider | One adapter class in `doom/agent/llm.py`, registered in its provider table; document its key variable in `.env.example` |
 | A chart | The owner's chart module; return `(title, plotly figure)` pairs from the result object |
-| A page | A file in `pages/` and one line in `ui/nav.py` |
+| A page | A file in `app_pages/` and one line in `ui/nav.py` |

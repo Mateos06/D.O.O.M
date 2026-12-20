@@ -171,7 +171,7 @@ def test_preprocessing_page(wine_df):
     app.session_state["profile"] = profile
 
     app.run()
-    app.switch_page("pages/03_preprocessing.py").run()
+    app.switch_page("app_pages/03_preprocessing.py").run()
 
     assert not app.exception
 

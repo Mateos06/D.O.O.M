@@ -22,9 +22,9 @@ This file tells **any** AI coding agent how to work in this repository: Claude C
 
 | Area | Owner | Paths |
 |---|---|---|
-| Data Intelligence (Part 1) | Reina Qose | `doom/data/`, `doom/visualization/eda_charts.py`, `pages/01–03_*`, `notebooks/01_eda.ipynb`, `tests/test_data.py`, `tests/test_preprocessing.py` |
-| Model Intelligence (Part 2) | Mateos Sharka | `doom/ml/`, `doom/visualization/model_charts.py`, `pages/04–05_*`, `notebooks/02–03_*`, `tests/test_models.py`, `docs/benchmarks.md`, `docs/methodology.md` |
-| AI & Decision Intelligence (Part 3) | Blevis Allushi | `app.py`, `ui/`, `doom/agent/`, `doom/decision/`, `doom/reporting/`, `pages/00_*`, `pages/06–08_*`, `tests/test_agent.py`, `tests/test_integration.py`, `docs/user_guide.md` |
+| Data Intelligence (Part 1) | Reina Qose | `doom/data/`, `doom/visualization/eda_charts.py`, `app_pages/01–03_*`, `notebooks/01_eda.ipynb`, `tests/test_data.py`, `tests/test_preprocessing.py` |
+| Model Intelligence (Part 2) | Mateos Sharka | `doom/ml/`, `doom/visualization/model_charts.py`, `app_pages/04–05_*`, `notebooks/02–03_*`, `tests/test_models.py`, `docs/benchmarks.md`, `docs/methodology.md` |
+| AI & Decision Intelligence (Part 3) | Blevis Allushi | `app.py`, `ui/`, `doom/agent/`, `doom/decision/`, `doom/reporting/`, `app_pages/00_*`, `app_pages/06–08_*`, `tests/test_agent.py`, `tests/test_integration.py`, `docs/user_guide.md` |
 | Shared | All three | `doom/contracts.py`, `doom/config.py`, `requirements*.txt`, `pyproject.toml`, `.github/`, `tests/conftest.py`, `AGENTS.md`, the KB and roadmap (internal) |
 
 - Change only the area of the person you are working for.
