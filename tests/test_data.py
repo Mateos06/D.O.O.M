@@ -110,6 +110,29 @@ def test_column_limit(monkeypatch):
         load_csv(data, max_bytes=1024)
 
 
+def test_limit_messages_name_the_limit(monkeypatch):
+    """A-09: a limit error says what the limit is."""
+    with pytest.raises(DoomValidationError, match="5 bytes limit"):
+        load_csv(b"Age,Salary\n20,800", max_bytes=5)
+
+    monkeypatch.setattr("doom.data.loader.get_settings", lambda: Settings(max_rows=2))
+    with pytest.raises(DoomValidationError, match="more than 2 rows"):
+        load_csv(b"Age\n20\n25\n30", max_bytes=1024)
+
+    monkeypatch.setattr("doom.data.loader.get_settings", lambda: Settings(max_cols=2))
+    with pytest.raises(DoomValidationError, match="3 columns; the limit is 2"):
+        load_csv(b"Age,Salary,ID\n20,800,1", max_bytes=1024)
+
+
+def test_upload_limit_from_environment(monkeypatch):
+    """A-09: DOOM_MAX_UPLOAD_MB caps the file size even when the caller allows more."""
+    monkeypatch.setenv("DOOM_MAX_UPLOAD_MB", "1")
+    data = b"a,b\n" + b"1,2\n" * 300_000  # about 1.2 MB
+    with pytest.raises(DoomValidationError, match="1 MB limit") as err:
+        load_csv(data, max_bytes=50 * 1024 * 1024)
+    assert err.value.hint
+
+
 def test_profile_metadata():
     """Test dataset dimensions, missing values and duplicates."""
 

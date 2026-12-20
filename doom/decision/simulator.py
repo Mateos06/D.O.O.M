@@ -6,6 +6,7 @@ the model predict if...", never "what would happen if...": predictions are not c
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
@@ -13,6 +14,8 @@ import numpy as np
 import pandas as pd
 
 from doom.contracts import DoomValidationError, PredictionResult
+
+_log = logging.getLogger("doom")
 
 CAUSAL_CAVEAT = (
     "These are the model's predictions for the inputs you chose. They show how the model "
@@ -36,11 +39,18 @@ def default_base_row(df: pd.DataFrame, features: list[str]) -> dict[str, Any]:
     return row
 
 
-def _coerce(value: Any, like: Any, col: str) -> Any:
-    """Make ``value`` the same kind as the base value (numbers stay numbers)."""
+def _coerce(value: Any, like: Any, col: str, numeric: bool = False) -> Any:
+    """Make ``value`` the same kind as the base value (numbers stay numbers).
+
+    ``numeric`` marks a column the model was trained on as numbers, even when the base
+    value is missing. A blank entry means "missing"; the pipeline imputes it.
+    """
     if isinstance(like, bool) or isinstance(value, bool):
         return value
-    if isinstance(like, (int, float, np.number)) and not isinstance(value, (int, float)):
+    if isinstance(value, str) and not value.strip():
+        return None
+    numeric = numeric or isinstance(like, (int, float, np.number))
+    if numeric and not isinstance(value, (int, float)):
         try:
             value = float(str(value).strip())
         except ValueError as exc:
@@ -98,7 +108,7 @@ def simulate(
     modified = dict(base_row)
     changed: list[str] = []
     for col, value in changes.items():
-        value = _coerce(value, base_row[col], col)
+        value = _coerce(value, base_row[col], col, numeric=col in (feature_ranges or {}))
         if value != base_row[col]:
             changed.append(col)
         modified[col] = value
@@ -129,12 +139,21 @@ def simulate(
             )
 
     X = pd.DataFrame([base_row, modified], columns=columns)
+    if feature_categories is not None:
+        # A column with no categories was a number column in training. If it is blank
+        # in both rows, pandas makes it a column of None objects, which the numeric
+        # imputer rejects; NaN is what it expects.
+        for col in columns:
+            if col not in feature_categories and X[col].isna().all():
+                X[col] = X[col].astype(float)
     try:
         preds = fitted_pipeline.predict(X)
     except Exception as exc:  # a bad input the pipeline can't handle
+        _log.warning("What-if prediction failed: %s: %s", type(exc).__name__, exc)
         raise DoomValidationError(
             "The model couldn't make a prediction for these inputs.",
-            f"Check the values you entered. ({exc})",
+            "Check the values you entered: number columns need numbers, and a blank "
+            "box counts as a missing value.",
         ) from exc
     base_pred, sim_pred = _plain(preds[0]), _plain(preds[1])
     probs = _probabilities(fitted_pipeline, X)
