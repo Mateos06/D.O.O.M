@@ -81,6 +81,14 @@ def metric_name(m: str) -> str:
     return METRIC_NAMES.get(m, m)
 
 
+#: Metrics whose spoken name starts with a vowel sound ("an accuracy", "an R²").
+_AN_METRICS = frozenset({"accuracy", "r2"})
+
+
+def metric_with_article(m: str) -> str:
+    return f"{'an' if m in _AN_METRICS else 'a'} {metric_name(m)}"
+
+
 def model_name(m: str) -> str:
     return MODEL_NAMES.get(m, m.replace("_", " ").title())
 
@@ -101,7 +109,7 @@ def _experiment(r: ExperimentResult) -> list[str]:
         if r.beats_baseline():
             out.append(
                 f"{model_name(r.selected_model)} was selected by cross-validation. On the "
-                f"held-out test set it scored a {metric_name(m)} of {fmt(ours, m)}, against "
+                f"held-out test set it scored {metric_with_article(m)} of {fmt(ours, m)}, against "
                 f"{fmt(base, m)} for {model_name(BASELINES[r.task])}. {better}."
             )
         else:

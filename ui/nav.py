@@ -30,7 +30,20 @@ SPEC: dict[str, tuple[str, str, str, str]] = {
     "reports": ("Decide", "08_reports.py", "Reports", ":material/description:"),
 }
 
+# Where each kind of analysis shows its results.
+RESULT_PAGES: dict[str, str] = {
+    "classification": "model_arena",
+    "regression": "model_arena",
+    "unsupervised": "clusters",
+    "statistics": "analysis",
+}
+
 _pages: dict[str, Any] = {}
+
+
+def results_page(task: str | None) -> str:
+    """The page key that shows results for ``task`` (Model arena when there is none yet)."""
+    return RESULT_PAGES.get(task or "", "model_arena")
 
 
 def build() -> dict[str, list[Any]]:

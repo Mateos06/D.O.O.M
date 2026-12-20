@@ -20,6 +20,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 import doom
+from doom.agent.planner import PlanProposal
 from doom.contracts import (
     AnalysisResult,
     ClusteringResult,
@@ -91,6 +92,7 @@ class RestoredExperiment(BaseModel):
     saved: SavedExperiment
     analysis: AnalysisResult  # the fresh run, with a fitted pipeline for supervised tasks
     check: ReproductionCheck
+    proposal: PlanProposal  # the saved plan as a draft, so a UI can show it for editing
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +263,21 @@ def restore_experiment(
     """Load a saved experiment, re-run it on ``df`` and check it reproduces. One call for UIs."""
     saved = load_experiment(data)
     analysis = rerun_experiment(saved, df, profile)
-    return RestoredExperiment(saved=saved, analysis=analysis, check=compare(saved, analysis))
+    return RestoredExperiment(
+        saved=saved,
+        analysis=analysis,
+        check=compare(saved, analysis),
+        proposal=plan_as_proposal(saved.plan),
+    )
+
+
+def plan_as_proposal(plan: TaskPlan) -> PlanProposal:
+    """A saved plan as an unconfirmed draft: editing it and running again makes a new plan."""
+    return PlanProposal(
+        plan=plan.model_copy(update={"confirmed": False}),
+        notes=["Plan loaded from a saved experiment. Change it and run again, or keep it."],
+        source=plan.source,
+    )
 
 
 # ---------------------------------------------------------------------------
