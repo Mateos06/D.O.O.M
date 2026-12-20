@@ -47,9 +47,9 @@ flowchart LR
 | Contracts | `doom/contracts.py` | All three | Pydantic only |
 | Data engine | `doom/data/`, `doom/visualization/eda_charts.py` | Reina Qose | contracts |
 | Model engine | `doom/ml/`, `doom/visualization/model_charts.py` | Mateos Sharka | contracts, data (preprocessing) |
-| Agent | `doom/agent/` (LLM layer, intent rules, planner, orchestrator, explanations) | Blevis Allushi | contracts, engines through the allow-list |
+| Agent | `doom/agent/` (LLM layer, intent rules, planner, orchestrator, explanations, saved experiments) | Blevis Allushi | contracts, engines through the allow-list |
 | Decision | `doom/decision/simulator.py` | Blevis Allushi | contracts |
-| Reporting | `doom/reporting/` | Blevis Allushi | contracts, explanations, chart modules |
+| Reporting | `doom/reporting/` (HTML through Jinja2, PDF through ReportLab) | Blevis Allushi | contracts, explanations, chart modules |
 | App | `app.py`, `ui/`, `pages/` | Each page's owner; shell by Blevis | everything above |
 
 Nothing under `doom/` imports Streamlit, so the engines can be tested and reused without

@@ -1,4 +1,7 @@
-"""Reports page: explanations and the downloadable HTML report (owner: Blevis, A-07/A-08)."""
+"""Reports page: summary, HTML and PDF reports, saved experiment (owner: Blevis).
+
+Issues A-07, A-08, S-05 and S-06.
+"""
 
 from datetime import date
 

@@ -131,15 +131,36 @@ see the class probabilities.
 
 ## 6. Download the report
 
-**Reports** shows the summary and limitations and offers **Download HTML report**. The
-report contains the dataset profile, the confirmed plan, the scores against the baseline,
-the charts, warnings, limitations and the settings needed to reproduce the run (dataset
-hash, seed, split and library versions). It works offline. To get a PDF, open it in a
-browser and print to PDF. [`sample_report.html`](sample_report.html) is a real example,
-generated from the Wine benchmark.
+**Reports** shows the summary and limitations and offers two downloads:
+
+- **Download HTML report**: the full report with interactive charts. It contains the
+  dataset profile, the confirmed plan, the scores against the baseline, the charts,
+  warnings, limitations and the settings needed to reproduce the run (dataset hash, seed,
+  split and library versions). It works offline.
+  [`sample_report.html`](sample_report.html) is a real example, generated from the Wine
+  benchmark.
+- **Download PDF report**: a printable copy with the same numbers and tables and two
+  summary charts (the cross-validation leaderboard, or silhouette by number of groups).
+  The other charts are only in the HTML report. Column names in non-Latin scripts show
+  as boxes in the PDF; the HTML report shows them correctly.
+
+If the analysis failed, the page shows why and how to fix it instead of a report.
 
 If a language model is configured, a switch on this page rewords the summary. The new
 wording is used only if every number in it is unchanged.
+
+## 7. Save an experiment and come back to it
+
+On **Reports**, **Download experiment (JSON)** saves the confirmed plan and its results.
+The file holds no trained model and none of your data rows, only the dataset's
+fingerprint, size and column names.
+
+To pick up the work later, load the same CSV on **Dataset**, open **Load a saved
+experiment** on **Assistant**, choose the file and click **Load and re-run**. D.O.O.M.
+checks that it is the same dataset, runs the saved plan again with the same seed and tells
+you whether the numbers reproduced exactly. What-if and the reports then work as usual. A
+file from a different dataset, an older format or one that was edited by hand is rejected
+with an explanation. The file is read as plain data and never run as code.
 
 ## Optional: use a language model
 

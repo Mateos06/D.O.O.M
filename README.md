@@ -15,7 +15,7 @@ Team: Reina Qose · Mateos Sharka · Blevis Allushi.
 | Data: loading, profiling, statistics, preprocessing | Reina Qose | Built, with tests |
 | Data pages (Dataset, Data analysis, Preprocessing) and EDA charts | Reina Qose | Built |
 | Models: experiments with baselines, clustering, model charts, Model Arena and Cluster Explorer | Mateos Sharka | Built, with tests; [benchmarks](docs/benchmarks.md) reproduced |
-| Assistant (question → plan → confirm), orchestrator, what-if simulator, explanations, HTML report, app shell, CI | Blevis Allushi | Built, with tests |
+| Assistant (question → plan → confirm), orchestrator, what-if simulator, explanations, HTML and PDF reports, saved experiments, app shell, CI | Blevis Allushi | Built, with tests |
 
 All three engines and every page are built. The full flow (CSV → plan → run → results →
 report) works end to end on both benchmarks, without an LLM. Still
@@ -87,9 +87,9 @@ page.
 |---|---|
 | `app.py`, `ui/`, `pages/` | Streamlit app: navigation, session state, one file per page |
 | `doom/contracts.py` | Shared data models passed between parts |
-| `doom/agent/` | LLM layer, intent rules, planner, orchestrator, explanations |
+| `doom/agent/` | LLM layer, intent rules, planner, orchestrator, explanations, saved experiments |
 | `doom/decision/` | What-if simulator |
-| `doom/reporting/` | HTML report |
+| `doom/reporting/` | HTML and PDF reports |
 | `doom/data/` | Data engine: loading, profiling, statistics, preprocessing |
 | `doom/ml/` | Model engine |
 | `doom/visualization/` | Charts: `eda_charts.py` (data) and `model_charts.py` (models) |
