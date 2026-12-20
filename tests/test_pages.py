@@ -44,7 +44,7 @@ def test_assistant_flow(wine_df, wine_profile):
     at.run()
     at.switch_page("pages/06_assistant.py").run()
     at.text_area(key="question").input("Predict the wine class based on its chemistry")
-    at.button[0].click().run()  # "Draft a plan" (form submit)
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
     assert at.selectbox(key="plan_task").value == "classification"
     assert at.selectbox(key="plan_target").value == "class"
@@ -95,7 +95,7 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     at.run()
     at.switch_page("pages/06_assistant.py").run()
     at.text_area(key="question").input("Are there natural groups of wines?")
-    at.button[0].click().run()
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
     assert at.selectbox(key="plan_task").value == "unsupervised"
     features = next(m for m in at.multiselect if m.label == "Input columns").value
@@ -288,3 +288,63 @@ def test_simulator_with_all_missing_feature_and_text_input():
     assert not at.exception, at.exception
     assert any("couldn't make a prediction" in e.value for e in at.error)
     assert any("number columns need numbers" in c.value for c in at.caption)
+
+
+def test_reports_page_offers_experiment_download(wine_df, wine_profile):
+    """S-05: the Reports page offers the experiment as JSON next to the report."""
+    from doom.agent.experiments import load_experiment
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile)
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    labels = [b.proto.label for b in at.get("download_button")]
+    assert "Download experiment (JSON)" in labels
+    from doom.agent.experiments import save_experiment
+
+    assert load_experiment(save_experiment(analysis)).plan == plan
+
+
+def _upload_and_load(at, data: bytes):
+    at.file_uploader(key="experiment_file").upload("experiment.json", data, "application/json")
+    at.run()
+    at.button(key="experiment_load").click().run()
+
+
+def test_assistant_loads_saved_experiment(wine_df, wine_profile):
+    """S-05: loading a saved experiment re-runs it and says whether it reproduced."""
+    from doom.agent.experiments import save_experiment
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    data = save_experiment(execute_plan(wine_df, plan, wine_profile))
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("pages/06_assistant.py").run()
+    _upload_and_load(at, data)
+    assert not at.exception, at.exception
+    assert any("Reproduced exactly" in s.value for s in at.success)
+    assert at.session_state["plan"] == plan
+    analysis = at.session_state["analysis"]
+    assert analysis.results.fitted_pipeline is not None
+
+
+def test_assistant_rejects_bad_experiment_file(wine_df, wine_profile):
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("pages/06_assistant.py").run()
+    _upload_and_load(at, b"{ not json")
+    assert not at.exception, at.exception
+    assert any("isn't a saved D.O.O.M. experiment" in e.value for e in at.error)
+    assert "analysis" not in at.session_state

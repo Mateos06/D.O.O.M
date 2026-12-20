@@ -6,13 +6,14 @@ The confirmation form doubles as the manual task selector, so the page works wit
 import streamlit as st
 from pydantic import ValidationError
 
+from doom.agent.experiments import restore_experiment
 from doom.agent.explanations import explain, metric_name, model_name
 from doom.agent.orchestrator import execute_plan
 from doom.agent.planner import PlanProposal, interpret_question, proposed_features
 from doom.config import get_settings
-from doom.contracts import METRICS, MODELS, TaskPlan
+from doom.contracts import METRICS, MODELS, DoomValidationError, TaskPlan
 from ui import nav, state
-from ui.common import invalid_plan_message, need_dataset
+from ui.common import invalid_plan_message, need_dataset, show_error
 
 st.title("Assistant")
 if not need_dataset():
@@ -29,6 +30,25 @@ TASK_LABELS = {
     "regression": "Predict a number (regression)",
     "unsupervised": "Find groups (clustering)",
 }
+
+# --- 0. Saved experiment (S-05) -----------------------------------------------------------
+with st.expander("Load a saved experiment"):
+    saved_file = st.file_uploader(
+        "Experiment file (.json from the Reports page)", type=["json"], key="experiment_file"
+    )
+    if st.button("Load and re-run", disabled=saved_file is None, key="experiment_load"):
+        try:
+            with st.spinner("Re-running the saved experiment…"):
+                restored = restore_experiment(saved_file.getvalue(), df, profile)
+        except DoomValidationError as exc:
+            show_error(exc)
+        else:
+            state.set_plan(restored.analysis.plan)
+            state.set_analysis(restored.analysis)
+            check = restored.check
+            (st.success if check.reproduced else st.warning)(check.message)
+            for note in check.notes:
+                st.caption(note)
 
 # --- 1. Question ------------------------------------------------------------------------
 with st.form("ask"):

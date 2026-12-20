@@ -4,6 +4,7 @@ from datetime import date
 
 import streamlit as st
 
+from doom.agent.experiments import save_experiment
 from doom.agent.explanations import explain, polish
 from doom.contracts import DoomValidationError
 from doom.reporting.generator import generate_report
@@ -59,3 +60,21 @@ else:
         file_name=f"doom-report-{analysis.task}-{date.today().isoformat()}.html",
     )
     st.caption("To get a PDF, open the HTML report in a browser and print it to PDF.")
+
+# --- Save the experiment (S-05) -----------------------------------------------------------
+try:
+    experiment = save_experiment(analysis)
+except DoomValidationError as exc:
+    st.caption(f"Experiment can't be saved: {exc.message}")
+else:
+    st.download_button(
+        "Download experiment (JSON)",
+        data=experiment,
+        mime="application/json",
+        file_name=f"doom-experiment-{analysis.task}-{date.today().isoformat()}.json",
+        key="download_experiment",
+    )
+    st.caption(
+        "Saves the plan and results, not the model or your data. Load it on the Assistant "
+        "page with the same CSV to re-run it and check the numbers reproduce."
+    )
