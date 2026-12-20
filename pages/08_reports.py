@@ -1,9 +1,13 @@
-"""Reports page: explanations and the downloadable HTML report (owner: Blevis, A-07/A-08)."""
+"""Reports page: summary, HTML and PDF reports, saved experiment (owner: Blevis).
+
+Issues A-07, A-08, S-05 and S-06.
+"""
 
 from datetime import date
 
 import streamlit as st
 
+from doom.agent.experiments import save_experiment
 from doom.agent.explanations import explain, polish
 from doom.contracts import DoomValidationError
 from doom.reporting.generator import generate_report
@@ -17,6 +21,15 @@ if not need_dataset():
 analysis = state.get("analysis")
 if analysis is None:
     st.info("Run an analysis first.")
+    nav.link("assistant", "Go to Assistant")
+    st.stop()
+
+if analysis.status == "error":
+    # Nothing to report: say why the analysis failed and how to fix it instead.
+    show_error(
+        DoomValidationError(analysis.error or "The analysis failed.", analysis.error_hint or "")
+    )
+    st.info("Fix the problem and run the analysis again to get a report.")
     nav.link("assistant", "Go to Assistant")
     st.stop()
 
@@ -49,4 +62,34 @@ else:
         type="primary",
         file_name=f"doom-report-{analysis.task}-{date.today().isoformat()}.html",
     )
-    st.caption("To get a PDF, open the HTML report in a browser and print it to PDF.")
+
+try:
+    pdf = generate_report(analysis, "pdf", explanations=paragraphs)
+except DoomValidationError as exc:
+    show_error(exc)
+else:
+    st.download_button(
+        "Download PDF report",
+        data=pdf,
+        mime="application/pdf",
+        file_name=f"doom-report-{analysis.task}-{date.today().isoformat()}.pdf",
+    )
+    st.caption("The PDF has the same numbers; the interactive charts are in the HTML report.")
+
+# --- Save the experiment (S-05) -----------------------------------------------------------
+try:
+    experiment = save_experiment(analysis)
+except DoomValidationError as exc:
+    st.caption(f"Experiment can't be saved: {exc.message}")
+else:
+    st.download_button(
+        "Download experiment (JSON)",
+        data=experiment,
+        mime="application/json",
+        file_name=f"doom-experiment-{analysis.task}-{date.today().isoformat()}.json",
+        key="download_experiment",
+    )
+    st.caption(
+        "Saves the plan and results, not the model or your data. Load it on the Assistant "
+        "page with the same CSV to re-run it and check the numbers reproduce."
+    )

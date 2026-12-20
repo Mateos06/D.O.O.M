@@ -1,15 +1,28 @@
-"""Intent rules, planner and LLM layer (issues A-02, A-03)."""
+"""Intent rules, planner, LLM layer and saved experiments (issues A-02, A-03, S-05)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from doom.agent import intent
+from doom.agent import experiments, intent
+from doom.agent.experiments import (
+    FORMAT_VERSION,
+    compare,
+    load_experiment,
+    rerun_experiment,
+    restore_experiment,
+    save_experiment,
+)
 from doom.agent.llm import AnthropicClient, LLMError, get_llm
+from doom.agent.orchestrator import execute_plan
 from doom.agent.planner import interpret_question, proposed_features
 from doom.config import Settings
+from doom.contracts import DoomValidationError, StatisticsResult, TaskPlan
+from tests.conftest import make_profile
 
 # (question, profile fixture, expected outcome, expected target)
 # Outcomes: a task name = ready-to-confirm plan; "ambiguous" = plan + a question for the
@@ -244,3 +257,188 @@ def test_proposed_features_keeps_labels_if_nothing_else_is_left():
 
     profile = make_profile(pd.DataFrame({"label": [1, 2, 3], "target": [3, 1, 2]}))
     assert proposed_features(profile, None, "unsupervised") == ["label", "target"]
+
+
+# ---------------------------------------------------------------------------
+# S-05: save and reload experiments
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def wine_runs(wine_df, wine_profile):
+    """Real engine runs on Wine: classification and clustering (label left out)."""
+    feats = [c for c in wine_df.columns if c != "class"]
+    plans = {
+        "classification": TaskPlan(task="classification", target="class", confirmed=True),
+        "unsupervised": TaskPlan(task="unsupervised", features=feats, confirmed=True),
+    }
+    return {task: execute_plan(wine_df, plan, wine_profile) for task, plan in plans.items()}
+
+
+def _raw(analysis) -> dict:
+    return json.loads(save_experiment(analysis))
+
+
+def _bytes(raw: dict) -> bytes:
+    return json.dumps(raw).encode("utf-8")
+
+
+def test_save_load_round_trip(wine_runs):
+    analysis = wine_runs["classification"]
+    assert analysis.status != "error", analysis.error
+    data = save_experiment(analysis)
+    raw = json.loads(data)
+    assert raw["format"] == FORMAT_VERSION
+    assert raw["dataset_hash"] == analysis.profile.dataset_hash
+    assert (raw["n_rows"], raw["n_cols"]) == (178, 14)
+    assert "fitted_pipeline" not in raw["analysis"]["results"]
+    saved = load_experiment(data)
+    assert saved.plan == analysis.plan
+    assert saved.analysis.model_dump() == analysis.model_dump()
+    assert saved.analysis.results.fitted_pipeline is None
+
+
+def test_save_load_round_trip_clustering(wine_runs):
+    analysis = wine_runs["unsupervised"]
+    saved = load_experiment(save_experiment(analysis))
+    assert saved.analysis.model_dump() == analysis.model_dump()
+    assert saved.analysis.results.k == analysis.results.k  # int keys survive JSON
+
+
+def test_round_trip_keeps_nan(wine_df, wine_profile):
+    stats = StatisticsResult(summary={"alcohol": {"mean": 13.0, "skew": float("nan")}})
+    plan = TaskPlan(task="statistics", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"statistics": lambda d, p: stats})
+    saved = load_experiment(save_experiment(analysis))
+    skew = saved.analysis.results.summary["alcohol"]["skew"]
+    assert skew != skew  # NaN, not null and not a validation error
+
+
+def test_save_refuses_failed_analysis(wine_df, wine_profile):
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    failed = execute_plan(wine_df, plan, wine_profile, engines={"classification": lambda d, p: 1})
+    assert failed.status == "error"
+    with pytest.raises(DoomValidationError):
+        save_experiment(failed)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"not json at all {",
+        b"\xff\xfe\x00binary",
+        b"[1, 2, 3]",
+        b'{"format": "doom-experiment/1"}',
+    ],
+    ids=["bad-json", "not-utf8", "not-an-object", "missing-fields"],
+)
+def test_load_rejects_invalid_files(data):
+    with pytest.raises(DoomValidationError) as exc:
+        load_experiment(data)
+    assert exc.value.hint
+
+
+def test_load_rejects_wrong_version(wine_runs):
+    raw = _raw(wine_runs["classification"])
+    raw["format"] = "doom-experiment/99"
+    with pytest.raises(DoomValidationError, match="Unsupported experiment format"):
+        load_experiment(_bytes(raw))
+
+
+def test_load_rejects_tampered_schema(wine_runs):
+    raw = _raw(wine_runs["classification"])
+    raw["analysis"]["results"]["holdout_metrics"]["macro_f1"] = "excellent"
+    with pytest.raises(DoomValidationError, match="damaged or was edited"):
+        load_experiment(_bytes(raw))
+    raw = _raw(wine_runs["classification"])
+    raw["analysis"]["results"]["run_this"] = "import os"
+    with pytest.raises(DoomValidationError, match="damaged or was edited"):
+        load_experiment(_bytes(raw))
+    raw = _raw(wine_runs["classification"])
+    raw["dataset_hash"] = "0" * 16  # no longer matches the saved profile
+    with pytest.raises(DoomValidationError, match="damaged or was edited"):
+        load_experiment(_bytes(raw))
+
+
+def test_load_rejects_unconfirmed_plan(wine_runs):
+    raw = _raw(wine_runs["classification"])
+    raw["plan"]["confirmed"] = False
+    raw["analysis"]["plan"]["confirmed"] = False
+    with pytest.raises(DoomValidationError, match="never confirmed"):
+        load_experiment(_bytes(raw))
+
+
+def test_load_rejects_oversized_file(wine_runs):
+    data = save_experiment(wine_runs["classification"])
+    with pytest.raises(DoomValidationError, match="MB"):
+        load_experiment(data, max_bytes=len(data) - 1)
+    with pytest.raises(DoomValidationError, match="MB"):
+        load_experiment(b" " * (experiments.MAX_EXPERIMENT_BYTES + 1))
+
+
+def test_rerun_refuses_other_dataset(wine_runs, wine_df):
+    saved = load_experiment(save_experiment(wine_runs["classification"]))
+    other = wine_df.head(150)
+    with pytest.raises(DoomValidationError, match="not the one") as exc:
+        rerun_experiment(saved, other, make_profile(other))
+    assert "178 rows" in exc.value.hint
+
+
+@pytest.mark.parametrize("task", ["classification", "unsupervised"])
+def test_rerun_reproduces_saved_metric_exactly(wine_runs, wine_df, wine_profile, task):
+    analysis = wine_runs[task]
+    restored = restore_experiment(save_experiment(analysis), wine_df, wine_profile)
+    check = restored.check
+    assert check.reproduced and check.identical_results, check
+    assert check.difference == 0.0
+    if task == "classification":
+        assert check.metric == "macro_f1"
+        assert check.saved_value == analysis.results.holdout_metrics["macro_f1"]
+        assert restored.analysis.results.fitted_pipeline is not None  # usable by what-if
+    else:
+        assert check.metric == "silhouette"
+        assert check.saved_value == analysis.results.silhouette_by_k[analysis.results.k]
+    assert check.message.startswith("Reproduced exactly")
+
+
+def test_compare_reports_a_difference(wine_runs, wine_df, wine_profile):
+    raw = _raw(wine_runs["classification"])
+    raw["analysis"]["results"]["holdout_metrics"]["macro_f1"] = 0.5
+    saved = load_experiment(_bytes(raw))
+    check = compare(saved, rerun_experiment(saved, wine_df, wine_profile))
+    assert not check.reproduced and not check.identical_results
+    assert check.saved_value == 0.5
+    assert check.difference == pytest.approx(check.rerun_value - 0.5)
+    assert check.message.startswith("Not reproduced")
+
+
+def test_restore_statistics_reproduces(wine_df, wine_profile):
+    from doom.data import run_statistics
+
+    plan = TaskPlan(task="statistics", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"statistics": run_statistics})
+    restored = restore_experiment(save_experiment(analysis), wine_df, wine_profile)
+    assert restored.check.reproduced and restored.check.metric == "summary statistics"
+
+
+def test_experiments_module_never_unpickles_or_evaluates():
+    import ast
+
+    tree = ast.parse(Path(experiments.__file__).read_text(encoding="utf-8"))
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    } | {
+        node.module.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    called = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert not imported & {"pickle", "joblib", "dill", "cloudpickle", "marshal", "shelve"}
+    assert not called & {"eval", "exec", "compile", "__import__"}

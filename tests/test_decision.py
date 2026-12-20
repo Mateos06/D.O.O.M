@@ -8,7 +8,9 @@ from pydantic import ValidationError
 
 from doom.agent.explanations import explain, numbers_in, polish
 from doom.agent.orchestrator import ENGINES, execute_plan, resolve_engine
+from doom.config import Settings
 from doom.contracts import (
+    MODELS,
     ClusteringResult,
     DoomValidationError,
     RunMetadata,
@@ -106,14 +108,79 @@ def test_wrong_result_type_is_caught(wine_df, wine_profile):
     assert res.status == "error" and "expected StatisticsResult" in res.error
 
 
-def test_engine_crash_is_caught(wine_df, wine_profile):
+def test_engine_crash_is_caught(wine_df, wine_profile, caplog):
     def boom(df, p):
         raise ZeroDivisionError("oops")
 
+    with caplog.at_level("ERROR", logger="doom"):
+        res = execute_plan(
+            wine_df, _plan(task="statistics"), wine_profile, engines={"statistics": boom}
+        )
+    assert res.status == "error" and "failed unexpectedly" in res.error
+    # A-09: the exception details go to the log, not to the page.
+    assert "ZeroDivisionError" not in res.error and "oops" not in res.error
+    assert "bug" in res.error_hint
+    assert any("ZeroDivisionError" in (r.exc_text or "") for r in caplog.records)
+
+
+# --- Limits from doom.config (A-09) -------------------------------------------------------
+
+
+def _limited(monkeypatch, **limits):
+    monkeypatch.setattr("doom.agent.orchestrator.get_settings", lambda: Settings(**limits))
+
+
+def test_model_limit_enforced(monkeypatch, wine_df, wine_profile):
+    _limited(monkeypatch, max_models=1)
+    called = []
     res = execute_plan(
-        wine_df, _plan(task="statistics"), wine_profile, engines={"statistics": boom}
+        wine_df,
+        _plan(task="classification", target="class"),  # both candidate models
+        wine_profile,
+        engines={"classification": lambda df, p: called.append(1)},
     )
-    assert res.status == "error" and "ZeroDivisionError" in res.error
+    assert res.status == "error" and not called
+    assert "2 candidate models" in res.error and "limit is 1" in res.error
+
+
+def test_duplicate_models_refused(wine_df, wine_profile):
+    plan = _plan(task="classification", target="class", models=["decision_tree"] * 6)
+    res = execute_plan(
+        wine_df, plan, wine_profile, engines={"classification": lambda df, p: make_experiment()}
+    )
+    assert res.status == "error" and "more than once" in res.error
+
+
+def test_cv_fold_limit_enforced(monkeypatch, wine_df, wine_profile):
+    _limited(monkeypatch, max_cv_folds=3)
+    res = execute_plan(
+        wine_df,
+        _plan(task="classification", target="class", cv_folds=5),
+        wine_profile,
+        engines={"classification": lambda df, p: make_experiment()},
+    )
+    assert res.status == "error" and "limit of 3" in res.error and "2 and 3" in res.error_hint
+
+
+def test_k_limit_enforced(monkeypatch, wine_df, wine_profile):
+    _limited(monkeypatch, max_k=5)
+    res = execute_plan(
+        wine_df,
+        _plan(task="unsupervised", k_range=(2, 8)),
+        wine_profile,
+        engines={"unsupervised": lambda df, p: None},
+    )
+    assert res.status == "error" and "up to 8 clusters" in res.error and "5" in res.error_hint
+
+
+def test_limits_match_the_plan_contract():
+    """The TaskPlan bounds and the config limits must agree, or one of them never applies."""
+    settings = Settings()
+    with pytest.raises(ValidationError):
+        TaskPlan(task="classification", target="y", cv_folds=settings.max_cv_folds + 1)
+    with pytest.raises(ValidationError):
+        TaskPlan(task="unsupervised", k_range=(2, settings.max_k + 1))
+    assert max(len(m) for m in MODELS.values()) <= settings.max_models
 
 
 def test_missing_engine_message():
@@ -187,6 +254,53 @@ def test_simulator_input_checks(spend_regressor):
         feature_categories={"plan": ["basic", "plus", "pro"]},
     )
     assert res.out_of_range_features == ["plan"]
+
+
+@pytest.fixture
+def gappy_regressor():
+    """A pipeline like the real one (Reina's preprocessor), trained with a column that is
+    entirely missing, so its typical value is None."""
+    from sklearn.linear_model import LinearRegression
+    from sklearn.pipeline import Pipeline
+
+    from doom.contracts import FeatureSchema, PreprocessSettings
+    from doom.data import build_preprocessor
+
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "b": [float("nan")] * 4, "c": list("xyxy")})
+    pre = build_preprocessor(
+        FeatureSchema(numeric=["a", "b"], categorical=["c"]), PreprocessSettings()
+    )
+    pipe = Pipeline([("pre", pre), ("model", LinearRegression())]).fit(X, [2.0, 4.0, 6.0, 8.0])
+    kw = {
+        "feature_names": ["a", "b", "c"],
+        "feature_ranges": {"a": (1.0, 4.0)},
+        "feature_categories": {"c": ["x", "y"]},
+    }
+    return pipe, default_base_row(X, ["a", "b", "c"]), kw
+
+
+def test_simulator_blank_input_is_missing(gappy_regressor):
+    """A-09: the page shows a text box for an all-missing column; leaving it blank or
+    clearing a number must predict (the pipeline imputes), not crash."""
+    pipe, base, kw = gappy_regressor
+    assert base["b"] is None
+    res = simulate(pipe, base, {"b": ""}, **kw)
+    assert res.base_prediction == pytest.approx(res.simulated_prediction)
+    assert not res.changed_features
+    blank_a = simulate(pipe, base, {"a": "  "}, **kw)  # blank number -> imputed median
+    assert blank_a.changed_features == ["a"]
+
+
+def test_simulator_text_in_number_column_is_explained(gappy_regressor):
+    pipe, base, kw = gappy_regressor
+    with pytest.raises(DoomValidationError) as err:
+        simulate(pipe, base, {"b": "abc"}, **kw)
+    # A-09: a plain hint, not the pipeline's internal exception text.
+    assert "number columns need numbers" in err.value.hint
+    assert "convert" not in err.value.hint and "strategy" not in err.value.hint
+    with pytest.raises(DoomValidationError) as err:
+        simulate(pipe, base, {"a": "abc"}, **kw)  # a known number column
+    assert "'a' must be a number" in err.value.message
 
 
 # --- Explanations and report ---------------------------------------------------------------
@@ -305,8 +419,9 @@ def test_statistics_report_includes_eda_charts(wine_df, wine_profile):
         generate_report(analysis, data=wine_df.drop(columns="alcohol"))
 
 
-def test_report_for_error_and_pdf(wine_df, wine_profile):
+def test_report_for_error_and_unknown_format(wine_df, wine_profile):
     analysis = execute_plan(wine_df, _plan(task="statistics", confirmed=False), wine_profile)
     assert b"could not run" in generate_report(analysis)
-    with pytest.raises(DoomValidationError):
-        generate_report(analysis, "pdf")
+    assert generate_report(analysis, "pdf").startswith(b"%PDF")  # S-06
+    with pytest.raises(DoomValidationError, match="Unknown report format"):
+        generate_report(analysis, "docx")

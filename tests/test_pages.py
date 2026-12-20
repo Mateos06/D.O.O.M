@@ -44,7 +44,7 @@ def test_assistant_flow(wine_df, wine_profile):
     at.run()
     at.switch_page("pages/06_assistant.py").run()
     at.text_area(key="question").input("Predict the wine class based on its chemistry")
-    at.button[0].click().run()  # "Draft a plan" (form submit)
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
     assert at.selectbox(key="plan_task").value == "classification"
     assert at.selectbox(key="plan_target").value == "class"
@@ -95,7 +95,7 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     at.run()
     at.switch_page("pages/06_assistant.py").run()
     at.text_area(key="question").input("Are there natural groups of wines?")
-    at.button[0].click().run()
+    next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
     assert at.selectbox(key="plan_task").value == "unsupervised"
     features = next(m for m in at.multiselect if m.label == "Input columns").value
@@ -160,4 +160,211 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
     at.switch_page("pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert at.get("download_button"), "no download offered"
-    assert built and b"<h2>Correlation heatmap</h2>" in built[-1]
+    assert any(b"<h2>Correlation heatmap</h2>" in report for report in built)
+
+
+# --- A-09: bad inputs on each user action give a message and a hint, never a traceback ---
+
+
+def _upload(content: bytes) -> AppTest:
+    at = _app()
+    at.run()
+    at.switch_page("pages/01_dataset.py").run()
+    at.file_uploader(key="doom_dataset_upload").upload("data.csv", content, "text/csv").run()
+    at.button(key="doom_load_dataset").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"", "empty"),
+        (b"\x89PNG\r\n\x1a\n\x00\x00", "Binary file"),
+        (b"a,b,c\n", "empty"),
+        (b"a,b\n1,2\n3\n", "Inconsistent number of columns"),
+        (b"a,a\n1,2\n", "Duplicate column names"),
+    ],
+)
+def test_dataset_page_bad_upload_shows_message_and_hint(content, message):
+    at = _upload(content)
+    assert any(message in e.value for e in at.error), [e.value for e in at.error]
+    assert "profile" not in at.session_state  # nothing was loaded
+    assert len(at.caption) > 1  # the hint is shown under the message
+
+
+def test_dataset_page_enforces_upload_limit(monkeypatch):
+    monkeypatch.setenv("DOOM_MAX_UPLOAD_MB", "1")
+    at = _upload(b"a,b\n" + b"1,2\n" * 300_000)  # about 1.2 MB
+    assert any("1 MB limit" in e.value for e in at.error), [e.value for e in at.error]
+
+
+def test_dataset_page_loads_latin1_file():
+    at = _upload("name,v\ncaf\xe9,1\nna\xefve,2\n".encode("latin-1"))
+    assert not at.error
+    assert at.session_state["profile"].n_rows == 2
+
+
+def _with_data(df) -> AppTest:
+    from tests.conftest import make_profile
+
+    at = _app()
+    at.session_state["df"] = df
+    at.session_state["profile"] = make_profile(df)
+    at.run()
+    return at
+
+
+def test_assistant_invalid_plan_is_readable():
+    import pandas as pd
+
+    at = _with_data(pd.DataFrame({"a": range(30), "y": ["p", "q"] * 15}))
+    at.switch_page("pages/06_assistant.py").run()
+    at.selectbox(key="plan_task").set_value("classification").run()  # no target picked
+    next(b for b in at.button if b.label == "Confirm and run").click().run()
+    assert not at.exception, at.exception
+    errors = [e.value for e in at.error]
+    assert any("needs a target column" in e for e in errors), errors
+    assert not any("Value error" in e for e in errors)
+
+
+def test_assistant_class_with_one_member_shows_hint():
+    import pandas as pd
+
+    at = _with_data(pd.DataFrame({"a": range(30), "y": ["p"] * 29 + ["q"]}))
+    at.switch_page("pages/06_assistant.py").run()
+    at.selectbox(key="plan_task").set_value("classification").run()
+    at.selectbox(key="plan_target").set_value("y").run()
+    next(b for b in at.button if b.label == "Confirm and run").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["analysis"].status == "error"
+    assert any("fewer than two" in e.value for e in at.error), [e.value for e in at.error]
+    assert any("rare classes" in c.value for c in at.caption)
+
+
+def test_reports_page_with_failed_analysis_explains_instead_of_offering_report(
+    wine_df, wine_profile
+):
+    from doom.agent.orchestrator import execute_plan
+    from doom.contracts import DoomValidationError
+
+    def refuse(df, p):
+        raise DoomValidationError("Bad target.", "Pick another.")
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"classification": refuse})
+    assert analysis.status == "error"
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    assert any("Bad target." in e.value for e in at.error)
+    assert any("Pick another." in c.value for c in at.caption)
+    assert not at.get("download_button")
+
+
+def test_simulator_with_all_missing_feature_and_text_input():
+    """An all-missing input column gets a text box; blank predicts, text explains."""
+    import pandas as pd
+
+    from doom.agent.orchestrator import execute_plan
+
+    nan = float("nan")
+    df = pd.DataFrame({"a": range(30), "b": [nan] * 30, "y": [3 * i for i in range(30)]})
+    at = _with_data(df)
+    plan = TaskPlan(task="regression", target="y", features=["a", "b"], confirmed=True)
+    analysis = execute_plan(df, plan, at.session_state["profile"])
+    assert analysis.status != "error", analysis.error
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.switch_page("pages/07_simulator.py").run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    at.text_input(key="sim_b").input("abc").run()
+    assert not at.exception, at.exception
+    assert any("couldn't make a prediction" in e.value for e in at.error)
+    assert any("number columns need numbers" in c.value for c in at.caption)
+
+
+def test_reports_page_offers_experiment_download(wine_df, wine_profile):
+    """S-05: the Reports page offers the experiment as JSON next to the report."""
+    from doom.agent.experiments import load_experiment
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile)
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    labels = [b.proto.label for b in at.get("download_button")]
+    assert "Download experiment (JSON)" in labels
+    from doom.agent.experiments import save_experiment
+
+    assert load_experiment(save_experiment(analysis)).plan == plan
+
+
+def _upload_and_load(at, data: bytes):
+    at.file_uploader(key="experiment_file").upload("experiment.json", data, "application/json")
+    at.run()
+    at.button(key="experiment_load").click().run()
+
+
+def test_assistant_loads_saved_experiment(wine_df, wine_profile):
+    """S-05: loading a saved experiment re-runs it and says whether it reproduced."""
+    from doom.agent.experiments import save_experiment
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    data = save_experiment(execute_plan(wine_df, plan, wine_profile))
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("pages/06_assistant.py").run()
+    _upload_and_load(at, data)
+    assert not at.exception, at.exception
+    assert any("Reproduced exactly" in s.value for s in at.success)
+    assert at.session_state["plan"] == plan
+    analysis = at.session_state["analysis"]
+    assert analysis.results.fitted_pipeline is not None
+
+
+def test_assistant_rejects_bad_experiment_file(wine_df, wine_profile):
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.run()
+    at.switch_page("pages/06_assistant.py").run()
+    _upload_and_load(at, b"{ not json")
+    assert not at.exception, at.exception
+    assert any("isn't a saved D.O.O.M. experiment" in e.value for e in at.error)
+    assert "analysis" not in at.session_state
+
+
+def test_reports_page_offers_pdf(wine_df, wine_profile):
+    """S-06: the Reports page offers the PDF next to the HTML report."""
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(
+        wine_df, plan, wine_profile, engines={"classification": lambda df, p: make_experiment()}
+    )
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    labels = [b.proto.label for b in at.get("download_button")]
+    assert "Download HTML report" in labels and "Download PDF report" in labels

@@ -37,6 +37,15 @@ def _detect_delimiter(text: str) -> str:
         )
 
 
+def _readable_size(n_bytes: int) -> str:
+    """Format a byte count for messages, e.g. ``50 MB``."""
+    if n_bytes >= 1024 * 1024:
+        return f"{n_bytes / (1024 * 1024):.3g} MB"
+    if n_bytes >= 1024:
+        return f"{n_bytes / 1024:.3g} KB"
+    return f"{n_bytes} bytes"
+
+
 def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
     """Load a CSV file and validate its size, format and structure."""
 
@@ -73,8 +82,8 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
     # Validate file size
     if len(raw_data) > limit:
         raise DoomValidationError(
-            "File size exceeds the allowed limit.",
-            "Upload a smaller CSV file.",
+            f"The file is larger than the {_readable_size(limit)} limit.",
+            "Upload a smaller CSV file, for example a sample of the rows.",
         )
 
     # Reject empty files
@@ -139,8 +148,8 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
         # Validate column limit
         if expected_columns > settings.max_cols:
             raise DoomValidationError(
-                "Too many columns.",
-                "Reduce the number of columns.",
+                f"The file has {expected_columns:,} columns; the limit is {settings.max_cols:,}.",
+                "Remove the columns you don't need and upload the file again.",
             )
 
         row_count = 0
@@ -161,8 +170,8 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
             # Validate row limit
             if row_count > settings.max_rows:
                 raise DoomValidationError(
-                    "Too many rows.",
-                    "Reduce the number of rows.",
+                    f"The file has more than {settings.max_rows:,} rows, the limit.",
+                    "Upload a sample of the rows instead.",
                 )
 
     except csv.Error as exc:

@@ -9,11 +9,13 @@ still runs while a teammate's engine is not built yet; the user then gets a clea
 from __future__ import annotations
 
 import importlib
+import logging
 from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
 
+from doom.config import get_settings
 from doom.contracts import (
     SUPERVISED_TASKS,
     AnalysisResult,
@@ -40,6 +42,8 @@ _EXPECTED: dict[str, type] = {
 }
 
 Engine = Callable[[pd.DataFrame, TaskPlan], Any]
+
+_log = logging.getLogger("doom")
 
 _STANDARD_LIMITATIONS: dict[str, list[str]] = {
     "classification": [
@@ -84,6 +88,33 @@ def resolve_engine(task: str) -> Engine:
     return func
 
 
+def _check_limits(plan: TaskPlan) -> None:
+    """Enforce the experiment limits in ``doom.config`` (KB section 7)."""
+    settings = get_settings()
+    if plan.task in SUPERVISED_TASKS:
+        if len(set(plan.models)) != len(plan.models):
+            raise DoomValidationError(
+                "The plan lists the same model more than once.", "Pick each model once."
+            )
+        if len(plan.models) > settings.max_models:
+            raise DoomValidationError(
+                f"The plan has {len(plan.models)} candidate models; the limit is "
+                f"{settings.max_models}.",
+                "Remove some candidate models.",
+            )
+        if plan.cv_folds > settings.max_cv_folds:
+            raise DoomValidationError(
+                f"{plan.cv_folds} cross-validation folds is over the limit of "
+                f"{settings.max_cv_folds}.",
+                f"Use between 2 and {settings.max_cv_folds} folds.",
+            )
+    if plan.task == "unsupervised" and plan.k_range[1] > settings.max_k:
+        raise DoomValidationError(
+            f"The plan tries up to {plan.k_range[1]} clusters; the limit is {settings.max_k}.",
+            f"Choose a cluster range that ends at {settings.max_k} or below.",
+        )
+
+
 def validate_plan(df: pd.DataFrame, plan: TaskPlan, profile: DatasetProfile) -> None:
     """Check the plan against the actual data before anything runs."""
     if not plan.confirmed:
@@ -98,6 +129,7 @@ def validate_plan(df: pd.DataFrame, plan: TaskPlan, profile: DatasetProfile) -> 
             "The dataset changed after it was profiled.",
             "Reload the dataset and confirm the plan again.",
         )
+    _check_limits(plan)
     cols = set(df.columns)
     if plan.target is not None and plan.target not in cols:
         raise DoomValidationError(
@@ -142,12 +174,15 @@ def execute_plan(
         result = engine(df, plan)
     except DoomValidationError as exc:
         return AnalysisResult(**base, status="error", error=exc.message, error_hint=exc.hint)
-    except Exception as exc:  # an engine bug must not crash the app
+    except Exception:  # an engine bug must not crash the app
+        # The details go to the server log; the page gets a plain message, no traceback.
+        _log.exception("The %s engine failed", plan.task)
         return AnalysisResult(
             **base,
             status="error",
-            error=f"The {plan.task} analysis failed: {type(exc).__name__}: {exc}",
-            error_hint="This is probably a bug, not a problem with your data. Please report it.",
+            error=f"The {plan.task} analysis failed unexpectedly.",
+            error_hint="This is probably a bug in D.O.O.M., not a problem with your data. "
+            "Please report it; the details are in the terminal that runs the app.",
         )
 
     expected = _EXPECTED[plan.task]

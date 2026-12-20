@@ -9,7 +9,7 @@ and start the app, see [How to run](../README.md#how-to-run).
 |---|---|---|
 | A description of the data ("summarise", "distribution", "correlation") | Statistics | Summary statistics, correlations, data-quality warnings |
 | A category predicted ("predict the class", "which type") | Classification: Logistic Regression and a Decision Tree | Scores against a baseline, confusion matrix, feature importance, what-if |
-| A number predicted ("predict the price", "estimate quality") | Regression: Linear Regression and a Decision Tree | Scores against a baseline, residual plot, feature importance, what-if |
+| A number predicted ("predict the price", "how much") | Regression: Linear Regression and a Decision Tree | Scores against a baseline, residual plot, feature importance, what-if |
 | Groups ("segment", "cluster", "similar") | Clustering: scaling, PCA and K-Means | Best number of groups, a 2D map of the groups, group profiles |
 
 Every prediction run includes a **Dummy baseline**: a model that always guesses the most
@@ -21,18 +21,45 @@ read your question, and you can always set up the analysis by hand.
 
 ## 1. Load a dataset
 
-Open **Dataset** in the sidebar and upload a CSV file (up to 50 MB, 200,000 rows and
-300 columns). Commas, semicolons and tabs are detected automatically, as are UTF-8 and
-Latin-1 text.
+Open **Dataset** in the sidebar, choose a CSV file and click **Load dataset**. Files can
+be up to 50 MB, 200,000 rows and 300 columns. Commas, semicolons and tabs are detected
+automatically, as are UTF-8 and Latin-1 text. A file that can't be read (empty, binary,
+rows of different lengths, repeated column names) shows a message and a hint instead.
 
-The page shows a preview and a profile: column types, missing values, duplicate rows, and
-columns that look like IDs or are constant. Read the warnings; they often explain a result
-later.
+Once loaded, the page shows the number of rows, columns and duplicate rows, and four tabs:
 
-> The Dataset page is being finished (issue D-07). Until it lands, the app can't load a
-> CSV; every other page works once a dataset is loaded.
+| Tab | Shows |
+|---|---|
+| Data preview | The first 50 rows |
+| Column profile | Each column's type, missing values and number of distinct values |
+| Feature groups | How each column was classified: numeric, categorical, boolean, date, ID-like, text or left out |
+| Data quality | Warnings such as duplicate rows and constant, ID-like or high-cardinality columns |
 
-Loading a different file clears the plan and every result from the previous one.
+Read the warnings; they often explain a result later. To switch files, use **Replace
+dataset** at the top of the page. Loading a different file clears the plan and every
+result from the previous one.
+
+## Optional: explore the data first
+
+**Data analysis** describes the dataset without asking a question. Click **Run
+statistical analysis**, then **Generate visualizations**. The tabs show:
+
+- **Distributions**: a histogram and a box plot for the numeric column you pick.
+- **Statistics**: count, mean, median, variance, standard deviation, minimum, maximum,
+  quartiles and the number of potential outliers for each numeric column.
+- **Correlations**: a heatmap of how numeric columns move together. Correlation is
+  association, not cause and effect.
+- **Data quality**: the warnings (duplicates, missing values, potential outliers) and a
+  chart of missing values per column. Outliers are flagged, never removed.
+
+This run counts as a statistics analysis: it replaces any earlier result, and **Reports**
+can download it.
+
+**Preprocessing** shows how the data will be prepared for models: how missing numbers
+and categories are filled in, whether numbers are scaled, and which columns to use.
+**Validate configuration** checks your choices. For now the settings are saved as a
+draft only; prediction runs from the Assistant use fixed defaults (median for missing
+numbers, the most common value for missing categories, one-hot encoding).
 
 ## 2. Ask a question
 
@@ -48,8 +75,9 @@ columns. It asks you instead of guessing when:
 
 - the question could mean more than one task;
 - the column to predict is a whole number with few values (like a 3–9 score): it could be
-  treated as categories or as a number, and you choose. Words like "estimate" or
-  "classify" in the question settle it;
+  treated as categories or as a number, and you choose under **Analysis**. Words such as
+  "score" or "how much" (a number) or "classify" or "category" (categories) in the
+  question settle it;
 - the column you named doesn't exist, or looks like an ID or free text.
 
 For clustering, columns that look like labels (named `class`, `target`, `label` and
@@ -77,12 +105,14 @@ limitations.
 ## 4. Read the results
 
 - **Model arena** (classification and regression): the selected model's test-set scores
-  next to the baseline's, the cross-validation leaderboard, and diagnostic charts.
-  Feature importance shows which inputs the model leans on. It is association, not cause
-  and effect.
-- **Cluster explorer** (clustering): the chosen number of groups and its silhouette score,
-  the groups on a 2D PCA map, how the score changes with the number of groups, and each
-  group's average values.
+  next to the baseline's, the cross-validation leaderboard, and diagnostic charts (a
+  confusion matrix for classification, residuals for regression). Feature importance
+  shows which inputs the model leans on. For a linear model with more than two classes
+  it is the mean absolute coefficient: how strongly a feature separates the classes, not
+  in which direction. Either way it is association, not cause and effect.
+- **Cluster explorer** (clustering): the chosen number of groups (**Selected k**) and its
+  silhouette score, the columns used, the groups on a 2D PCA map, how the silhouette and
+  inertia change with the number of groups, and each group's average values.
 
 How the numbers are produced: [methodology.md](methodology.md).
 
@@ -101,14 +131,36 @@ see the class probabilities.
 
 ## 6. Download the report
 
-**Reports** shows the summary and limitations and offers **Download HTML report**. The
-report contains the dataset profile, the confirmed plan, the scores against the baseline,
-the charts, warnings, limitations and the settings needed to reproduce the run (dataset
-hash, seed, split and library versions). It works offline. To get a PDF, open it in a
-browser and print to PDF.
+**Reports** shows the summary and limitations and offers two downloads:
+
+- **Download HTML report**: the full report with interactive charts. It contains the
+  dataset profile, the confirmed plan, the scores against the baseline, the charts,
+  warnings, limitations and the settings needed to reproduce the run (dataset hash, seed,
+  split and library versions). It works offline.
+  [`sample_report.html`](sample_report.html) is a real example, generated from the Wine
+  benchmark.
+- **Download PDF report**: a printable copy with the same numbers and tables and two
+  summary charts (the cross-validation leaderboard, or silhouette by number of groups).
+  The other charts are only in the HTML report. Column names in non-Latin scripts show
+  as boxes in the PDF; the HTML report shows them correctly.
+
+If the analysis failed, the page shows why and how to fix it instead of a report.
 
 If a language model is configured, a switch on this page rewords the summary. The new
 wording is used only if every number in it is unchanged.
+
+## 7. Save an experiment and come back to it
+
+On **Reports**, **Download experiment (JSON)** saves the confirmed plan and its results.
+The file holds no trained model and none of your data rows, only the dataset's
+fingerprint, size and column names.
+
+To pick up the work later, load the same CSV on **Dataset**, open **Load a saved
+experiment** on **Assistant**, choose the file and click **Load and re-run**. D.O.O.M.
+checks that it is the same dataset, runs the saved plan again with the same seed and tells
+you whether the numbers reproduced exactly. What-if and the reports then work as usual. A
+file from a different dataset, an older format or one that was edited by hand is rejected
+with an explanation. The file is read as plain data and never run as code.
 
 ## Optional: use a language model
 
