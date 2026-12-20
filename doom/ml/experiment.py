@@ -453,17 +453,13 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
     importance_kind: str | None = None
     model = selected_estimator.named_steps["model"]
     if hasattr(model, "coef_"):
-        coefficients = np.asarray(model.coef_)
-        values = coefficients.mean(axis=0) if coefficients.ndim > 1 else coefficients
-        names = selected_estimator.named_steps["preprocessor"].get_feature_names_out(features)
-        feature_importance = {
-            str(name): float(value) for name, value in zip(names, values, strict=True)
-        }
+        names = _output_feature_names(selected_estimator, features)
+        feature_importance = dict(zip(names, _coefficient_importance(model.coef_), strict=True))
         importance_kind = "coefficient"
     elif hasattr(model, "feature_importances_"):
-        names = selected_estimator.named_steps["preprocessor"].get_feature_names_out(features)
+        names = _output_feature_names(selected_estimator, features)
         feature_importance = {
-            str(name): float(value)
+            name: float(value)
             for name, value in zip(names, model.feature_importances_, strict=True)
         }
         importance_kind = "impurity"
@@ -515,3 +511,31 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
             library_versions=_package_versions(),
         ),
     )
+
+
+def _coefficient_importance(coef: np.ndarray) -> list[float]:
+    """One importance value per input column from a linear model's coefficients.
+
+    Binary classification and regression have one row of coefficients: keep it, sign
+    included. Multiclass models have one row per class, and multinomial coefficients sum
+    to zero across classes for every feature, so a signed mean is always zero. Use the
+    mean absolute coefficient instead: how strongly the feature moves the classes apart.
+    """
+    coefficients = np.asarray(coef, dtype=float)
+    if coefficients.ndim == 1:
+        return coefficients.tolist()
+    if coefficients.shape[0] == 1:
+        return coefficients[0].tolist()
+    return np.abs(coefficients).mean(axis=0).tolist()
+
+
+def _output_feature_names(pipeline, features: list[str]) -> list[str]:
+    """Preprocessed column names without the ColumnTransformer prefix (``numeric__``).
+
+    The prefixes are kept if dropping them would make two names the same.
+    """
+    names = [
+        str(name) for name in pipeline.named_steps["preprocessor"].get_feature_names_out(features)
+    ]
+    short = [name.split("__", 1)[-1] for name in names]
+    return short if len(set(short)) == len(short) else names
