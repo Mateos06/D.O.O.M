@@ -38,7 +38,7 @@ if analysis.limitations:
         st.write(f"- {item}")
 
 try:
-    report = generate_report(analysis, "html", explanations=paragraphs)
+    report = generate_report(analysis, "html", explanations=paragraphs, data=state.get("df"))
 except DoomValidationError as exc:
     show_error(exc)
 else:
