@@ -13,15 +13,15 @@ from tests.conftest import make_experiment
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 
 PAGES = [
-    "pages/00_overview.py",
-    "pages/01_dataset.py",
-    "pages/02_analysis.py",
-    "pages/03_preprocessing.py",
-    "pages/04_model_arena.py",
-    "pages/05_clusters.py",
-    "pages/06_assistant.py",
-    "pages/07_simulator.py",
-    "pages/08_reports.py",
+    "app_pages/00_overview.py",
+    "app_pages/01_dataset.py",
+    "app_pages/02_analysis.py",
+    "app_pages/03_preprocessing.py",
+    "app_pages/04_model_arena.py",
+    "app_pages/05_clusters.py",
+    "app_pages/06_assistant.py",
+    "app_pages/07_simulator.py",
+    "app_pages/08_reports.py",
 ]
 
 
@@ -42,7 +42,7 @@ def test_assistant_flow(wine_df, wine_profile):
     at.session_state["df"] = wine_df
     at.session_state["profile"] = wine_profile
     at.run()
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     at.text_area(key="question").input("Predict the wine class based on its chemistry")
     next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
@@ -77,13 +77,13 @@ def test_simulator_and_report_with_trained_model(wine_df, wine_profile, wine_cla
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
     at.run()
-    at.switch_page("pages/07_simulator.py").run()
+    at.switch_page("app_pages/07_simulator.py").run()
     assert not at.exception, at.exception
     at.number_input(key="sim_proline").set_value(2500.0).run()
     assert not at.exception, at.exception
     assert any("outside the training range" in w.value for w in at.warning)
 
-    at.switch_page("pages/08_reports.py").run()
+    at.switch_page("app_pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert any("0.950" in m.value for m in at.markdown)
 
@@ -93,7 +93,7 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     at.session_state["df"] = wine_df
     at.session_state["profile"] = wine_profile
     at.run()
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     at.text_area(key="question").input("Are there natural groups of wines?")
     next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert not at.exception, at.exception
@@ -102,8 +102,20 @@ def test_assistant_clustering_form_leaves_out_label(wine_df, wine_profile):
     assert "class" not in features and len(features) == 13
 
 
-# AppTest's switch_page runs a page file directly, without app.py, so the safety-net
-# tests below use the default page (Overview), which does go through app.py.
+# Every page, the default one and the others, runs through app.py and its safety net.
+
+
+def test_sub_pages_run_through_app_py(wine_df, wine_profile):
+    """Regression: with a folder named pages/, Streamlit ran sub-pages without app.py."""
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["analysis"] = "not an analysis"  # makes the Reports page fail
+    at.run()
+    at.switch_page("app_pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    assert any("Something went wrong" in e.value for e in at.error)
+    assert any("Assistant:" in c.value for c in at.sidebar.caption)  # app.py's sidebar
 
 
 def test_page_bug_shows_message_not_traceback(wine_df, wine_profile):
@@ -157,7 +169,7 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
     at.run()
-    at.switch_page("pages/08_reports.py").run()
+    at.switch_page("app_pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert at.get("download_button"), "no download offered"
     assert any(b"<h2>Correlation heatmap</h2>" in report for report in built)
@@ -169,7 +181,7 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
 def _upload(content: bytes) -> AppTest:
     at = _app()
     at.run()
-    at.switch_page("pages/01_dataset.py").run()
+    at.switch_page("app_pages/01_dataset.py").run()
     at.file_uploader(key="doom_dataset_upload").upload("data.csv", content, "text/csv").run()
     at.button(key="doom_load_dataset").click().run()
     assert not at.exception, at.exception
@@ -219,7 +231,7 @@ def test_assistant_invalid_plan_is_readable():
     import pandas as pd
 
     at = _with_data(pd.DataFrame({"a": range(30), "y": ["p", "q"] * 15}))
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     at.selectbox(key="plan_task").set_value("classification").run()  # no target picked
     next(b for b in at.button if b.label == "Confirm and run").click().run()
     assert not at.exception, at.exception
@@ -232,7 +244,7 @@ def test_assistant_class_with_one_member_shows_hint():
     import pandas as pd
 
     at = _with_data(pd.DataFrame({"a": range(30), "y": ["p"] * 29 + ["q"]}))
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     at.selectbox(key="plan_task").set_value("classification").run()
     at.selectbox(key="plan_target").set_value("y").run()
     next(b for b in at.button if b.label == "Confirm and run").click().run()
@@ -260,7 +272,7 @@ def test_reports_page_with_failed_analysis_explains_instead_of_offering_report(
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
     at.run()
-    at.switch_page("pages/08_reports.py").run()
+    at.switch_page("app_pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert any("Bad target." in e.value for e in at.error)
     assert any("Pick another." in c.value for c in at.caption)
@@ -281,7 +293,7 @@ def test_simulator_with_all_missing_feature_and_text_input():
     assert analysis.status != "error", analysis.error
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
-    at.switch_page("pages/07_simulator.py").run()
+    at.switch_page("app_pages/07_simulator.py").run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
     at.text_input(key="sim_b").input("abc").run()
@@ -303,7 +315,7 @@ def test_reports_page_offers_experiment_download(wine_df, wine_profile):
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
     at.run()
-    at.switch_page("pages/08_reports.py").run()
+    at.switch_page("app_pages/08_reports.py").run()
     assert not at.exception, at.exception
     labels = [b.proto.label for b in at.get("download_button")]
     assert "Download experiment (JSON)" in labels
@@ -329,7 +341,7 @@ def test_assistant_loads_saved_experiment(wine_df, wine_profile):
     at.session_state["df"] = wine_df
     at.session_state["profile"] = wine_profile
     at.run()
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     _upload_and_load(at, data)
     assert not at.exception, at.exception
     assert any("Reproduced exactly" in s.value for s in at.success)
@@ -343,7 +355,7 @@ def test_assistant_rejects_bad_experiment_file(wine_df, wine_profile):
     at.session_state["df"] = wine_df
     at.session_state["profile"] = wine_profile
     at.run()
-    at.switch_page("pages/06_assistant.py").run()
+    at.switch_page("app_pages/06_assistant.py").run()
     _upload_and_load(at, b"{ not json")
     assert not at.exception, at.exception
     assert any("isn't a saved D.O.O.M. experiment" in e.value for e in at.error)
@@ -364,7 +376,7 @@ def test_reports_page_offers_pdf(wine_df, wine_profile):
     at.session_state["plan"] = plan
     at.session_state["analysis"] = analysis
     at.run()
-    at.switch_page("pages/08_reports.py").run()
+    at.switch_page("app_pages/08_reports.py").run()
     assert not at.exception, at.exception
     labels = [b.proto.label for b in at.get("download_button")]
     assert "Download HTML report" in labels and "Download PDF report" in labels

@@ -85,7 +85,7 @@ page.
 
 | Path | What it is |
 |---|---|
-| `app.py`, `ui/`, `pages/` | Streamlit app: navigation, session state, one file per page |
+| `app.py`, `ui/`, `app_pages/` | Streamlit app: navigation, session state, one file per page |
 | `doom/contracts.py` | Shared data models passed between parts |
 | `doom/agent/` | LLM layer, intent rules, planner, orchestrator, explanations, saved experiments |
 | `doom/decision/` | What-if simulator |

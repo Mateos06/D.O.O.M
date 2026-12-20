@@ -11,7 +11,11 @@ from typing import Any
 
 import streamlit as st
 
-PAGES_DIR = Path(__file__).resolve().parent.parent / "pages"
+# Not "pages/": Streamlit treats a folder of that name next to app.py as an old-style
+# multipage app. Then a server whose first request is a sub-page (e.g. a refreshed
+# /dataset tab) runs page files directly, skipping app.py and its navigation and error
+# handling, until someone opens the home page.
+PAGES_DIR = Path(__file__).resolve().parent.parent / "app_pages"
 
 # key: (section, file, title, icon)
 SPEC: dict[str, tuple[str, str, str, str]] = {

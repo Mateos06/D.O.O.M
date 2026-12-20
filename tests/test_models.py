@@ -435,7 +435,7 @@ def test_model_pages_display_confirmed_results_and_register_figures_once(
     app.session_state["df"] = df
     app.session_state["profile"] = profile
     app.session_state["analysis"] = analysis
-    app.run().switch_page(f"pages/{page}").run()
+    app.run().switch_page(f"app_pages/{page}").run()
 
     assert not app.exception, app.exception
     assert app.metric[0].label == metric_label
@@ -457,7 +457,7 @@ def test_model_pages_display_confirmed_results_and_register_figures_once(
 
     assert not app.exception, app.exception
     assert [title for title, _ in app.session_state["figures"]] == titles
-    app.switch_page("pages/08_reports.py").run()
+    app.switch_page("app_pages/08_reports.py").run()
     assert not app.exception, app.exception
     assert app.get("download_button")
 
@@ -470,7 +470,7 @@ def test_model_pages_prompt_for_confirmed_analysis(wine_df, wine_profile, page, 
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30)
     app.session_state["df"] = wine_df
     app.session_state["profile"] = wine_profile
-    app.run().switch_page(f"pages/{page}").run()
+    app.run().switch_page(f"app_pages/{page}").run()
 
     assert not app.exception, app.exception
     assert any(task_label in info.value and "Assistant" in info.value for info in app.info)
