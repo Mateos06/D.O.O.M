@@ -151,3 +151,55 @@ def test_boolean_features():
 
     assert result.shape == (3, 3)
     assert result.sum() == 3
+
+
+def test_preprocessing_page(wine_df):
+    """Verify feature selection and preprocessing configuration."""
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from doom.data import profile_dataset
+
+    profile = profile_dataset(wine_df)
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+
+    app = AppTest.from_file(app_path, default_timeout=30)
+
+    app.session_state["df"] = wine_df
+    app.session_state["profile"] = profile
+
+    app.run()
+    app.switch_page("pages/03_preprocessing.py").run()
+
+    assert not app.exception
+
+    feature_key = f"feature_{profile.dataset_hash}_numeric_0"
+
+    app.checkbox(key=feature_key).uncheck()
+
+    submit = next(button for button in app.button if button.label == "Validate configuration")
+
+    submit.click().run()
+
+    assert not app.exception
+
+    draft = app.session_state["doom_preprocessing_draft"]
+
+    removed_feature = profile.feature_schema.numeric[0]
+
+    assert removed_feature not in draft["schema"].numeric
+
+    # Select the removed feature again
+    app.checkbox(key=feature_key).check()
+
+    submit = next(button for button in app.button if button.label == "Validate configuration")
+
+    submit.click().run()
+
+    assert not app.exception
+
+    draft = app.session_state["doom_preprocessing_draft"]
+
+    assert removed_feature in draft["schema"].numeric

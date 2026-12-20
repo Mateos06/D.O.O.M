@@ -551,3 +551,86 @@ def test_eda_report_integration(monkeypatch):
 
     for title, _ in figures:
         assert title in report
+
+
+def test_data_analysis_page(wine_df):
+    """Verify statistical analysis and EDA chart generation."""
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from doom.data import profile_dataset
+
+    profile = profile_dataset(wine_df)
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    app = AppTest.from_file(app_path, default_timeout=30)
+
+    app.session_state["df"] = wine_df
+    app.session_state["profile"] = profile
+
+    app.run()
+    app.switch_page("pages/02_analysis.py").run()
+
+    assert not app.exception
+
+    app.button(key="doom_run_statistics").click().run()
+
+    assert not app.exception
+
+    analysis = app.session_state["analysis"]
+
+    assert analysis.task == "statistics"
+    assert analysis.status in ("ok", "warning")
+    assert analysis.results is not None
+
+    app.button(key="doom_generate_charts").click().run()
+
+    assert not app.exception
+
+    figures = dict(app.session_state["figures"])
+
+    assert "Missing values" in figures
+    assert "Correlation heatmap" in figures
+
+    assert any(title.startswith("Histogram:") for title in figures)
+
+    assert any(title.startswith("Box plot:") for title in figures)
+
+
+def test_dataset_change_clears_results(monkeypatch):
+    """Verify that replacing a dataset clears downstream results."""
+    from doom.data import load_csv, profile_dataset
+    from ui import state
+
+    session = {}
+
+    monkeypatch.setattr(state.st, "session_state", session)
+
+    first_df = load_csv(
+        b"Age,Salary\n20,800\n25,1200",
+        max_bytes=1024,
+    )
+
+    first_profile = profile_dataset(first_df)
+
+    state.set_dataset(first_df, first_profile)
+
+    # Simulate existing downstream results
+    for stage in ("proposal", "plan", "analysis", "figures", "sim_base"):
+        session[stage] = object()
+
+    second_df = load_csv(
+        b"Age,Salary\n30,1500\n40,2000",
+        max_bytes=1024,
+    )
+
+    second_profile = profile_dataset(second_df)
+
+    state.set_dataset(second_df, second_profile)
+
+    assert session["df"].equals(second_df)
+    assert session["profile"] == second_profile
+
+    for stage in ("proposal", "plan", "analysis", "figures", "sim_base"):
+        assert stage not in session

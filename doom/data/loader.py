@@ -7,7 +7,8 @@ from typing import BinaryIO
 import pandas as pd
 
 from doom.config import get_settings
-from doom.contracts import DoomValidationError
+from doom.contracts import DatasetProfile, DoomValidationError
+from doom.data.profiler import profile_dataset
 from doom.data.validator import validate_column_names
 
 
@@ -192,3 +193,17 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
         )
 
     return df
+
+
+def load_and_profile(
+    file: BinaryIO | bytes,
+    *,
+    max_bytes: int,
+) -> tuple[pd.DataFrame, DatasetProfile]:
+    """Load a CSV file and generate its dataset profile."""
+
+    df = load_csv(file, max_bytes=max_bytes)
+
+    profile = profile_dataset(df)
+
+    return df, profile
