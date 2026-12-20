@@ -305,8 +305,9 @@ def test_statistics_report_includes_eda_charts(wine_df, wine_profile):
         generate_report(analysis, data=wine_df.drop(columns="alcohol"))
 
 
-def test_report_for_error_and_pdf(wine_df, wine_profile):
+def test_report_for_error_and_unknown_format(wine_df, wine_profile):
     analysis = execute_plan(wine_df, _plan(task="statistics", confirmed=False), wine_profile)
     assert b"could not run" in generate_report(analysis)
-    with pytest.raises(DoomValidationError):
-        generate_report(analysis, "pdf")
+    assert generate_report(analysis, "pdf").startswith(b"%PDF")  # S-06
+    with pytest.raises(DoomValidationError, match="Unknown report format"):
+        generate_report(analysis, "docx")

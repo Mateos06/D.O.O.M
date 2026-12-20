@@ -1,7 +1,8 @@
 """Downloadable report: configuration, results vs baseline, charts, limitations, metadata.
 
 HTML is the default and needs nothing beyond Jinja2. User-provided values (column names,
-the question) are escaped by Jinja's autoescape. PDF is a should-have (issue S-06).
+the question) are escaped by Jinja's autoescape. The PDF (S-06) carries the same content
+and numbers, built with ReportLab in :mod:`doom.reporting.pdf`.
 """
 
 from __future__ import annotations
@@ -96,20 +97,43 @@ def generate_report(
     ``data`` is the analysed DataFrame; statistics reports need it for their charts. It is
     used only to draw charts, which hold aggregates (bin counts, quartiles), not rows.
     ``explanations`` defaults to the template explanations for ``analysis``.
+    The PDF ignores ``figures`` and ``data``: it draws its own charts from the result.
     """
-    if fmt == "pdf":
-        raise DoomValidationError(
-            "PDF reports aren't available yet.",
-            "Download the HTML report and print it to PDF from a browser.",
-        )
-    if fmt != "html":
-        raise DoomValidationError(f"Unknown report format {fmt!r}.", "Use 'html'.")
+    if fmt not in ("html", "pdf"):
+        raise DoomValidationError(f"Unknown report format {fmt!r}.", "Use 'html' or 'pdf'.")
 
+    context = report_context(analysis, explanations)
+    if fmt == "pdf":
+        return _render_pdf(context)
+
+    html = _env.get_template("report.html.j2").render(
+        **context,
+        figures=_figures_html(default_figures(analysis, data) if figures is None else figures),
+    )
+    return html.encode("utf-8")
+
+
+def _render_pdf(context: dict[str, Any]) -> bytes:
+    try:
+        from doom.reporting.pdf import render_pdf
+    except ImportError as exc:
+        if not (exc.name or "").startswith("reportlab"):
+            raise
+        raise DoomValidationError(
+            "PDF reports need the ReportLab package, which isn't installed.",
+            "Run: python -m pip install -r requirements.txt, or download the HTML report.",
+        ) from exc
+    return render_pdf(context)
+
+
+def report_context(
+    analysis: AnalysisResult, explanations: list[str] | None = None
+) -> dict[str, Any]:
+    """What every report format shows, taken from the result object only."""
     r = analysis.results
     experiment = r if isinstance(r, ExperimentResult) else None
     clustering = r if isinstance(r, ClusteringResult) else None
     statistics = r if isinstance(r, StatisticsResult) else None
-    run_metadata = getattr(r, "run_metadata", None)
 
     metric_rows: list[dict[str, Any]] = []
     if experiment:
@@ -129,20 +153,18 @@ def generate_report(
     if experiment and experiment.feature_importance:
         importance = sorted(experiment.feature_importance.items(), key=lambda kv: -abs(kv[1]))[:10]
 
-    html = _env.get_template("report.html.j2").render(
-        a=analysis,
-        p=analysis.profile,
-        plan=analysis.plan,
-        experiment=experiment,
-        clustering=clustering,
-        statistics=statistics,
-        metric_rows=metric_rows,
-        importance=importance,
-        importance_label=importance_label(experiment) if experiment else None,
-        explanations=explanations if explanations is not None else explain(analysis),
-        figures=_figures_html(default_figures(analysis, data) if figures is None else figures),
-        run_metadata=run_metadata,
-        generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
-        version=__version__,
-    )
-    return html.encode("utf-8")
+    return {
+        "a": analysis,
+        "p": analysis.profile,
+        "plan": analysis.plan,
+        "experiment": experiment,
+        "clustering": clustering,
+        "statistics": statistics,
+        "metric_rows": metric_rows,
+        "importance": importance,
+        "importance_label": importance_label(experiment) if experiment else None,
+        "explanations": explanations if explanations is not None else explain(analysis),
+        "run_metadata": getattr(r, "run_metadata", None),
+        "generated": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        "version": __version__,
+    }

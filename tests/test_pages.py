@@ -160,4 +160,24 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
     at.switch_page("pages/08_reports.py").run()
     assert not at.exception, at.exception
     assert at.get("download_button"), "no download offered"
-    assert built and b"<h2>Correlation heatmap</h2>" in built[-1]
+    assert any(b"<h2>Correlation heatmap</h2>" in report for report in built)
+
+
+def test_reports_page_offers_pdf(wine_df, wine_profile):
+    """S-06: the Reports page offers the PDF next to the HTML report."""
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(
+        wine_df, plan, wine_profile, engines={"classification": lambda df, p: make_experiment()}
+    )
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    labels = [b.proto.label for b in at.get("download_button")]
+    assert "Download HTML report" in labels and "Download PDF report" in labels
