@@ -161,3 +161,130 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
     assert not at.exception, at.exception
     assert at.get("download_button"), "no download offered"
     assert built and b"<h2>Correlation heatmap</h2>" in built[-1]
+
+
+# --- A-09: bad inputs on each user action give a message and a hint, never a traceback ---
+
+
+def _upload(content: bytes) -> AppTest:
+    at = _app()
+    at.run()
+    at.switch_page("pages/01_dataset.py").run()
+    at.file_uploader(key="doom_dataset_upload").upload("data.csv", content, "text/csv").run()
+    at.button(key="doom_load_dataset").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"", "empty"),
+        (b"\x89PNG\r\n\x1a\n\x00\x00", "Binary file"),
+        (b"a,b,c\n", "empty"),
+        (b"a,b\n1,2\n3\n", "Inconsistent number of columns"),
+        (b"a,a\n1,2\n", "Duplicate column names"),
+    ],
+)
+def test_dataset_page_bad_upload_shows_message_and_hint(content, message):
+    at = _upload(content)
+    assert any(message in e.value for e in at.error), [e.value for e in at.error]
+    assert "profile" not in at.session_state  # nothing was loaded
+    assert len(at.caption) > 1  # the hint is shown under the message
+
+
+def test_dataset_page_enforces_upload_limit(monkeypatch):
+    monkeypatch.setenv("DOOM_MAX_UPLOAD_MB", "1")
+    at = _upload(b"a,b\n" + b"1,2\n" * 300_000)  # about 1.2 MB
+    assert any("1 MB limit" in e.value for e in at.error), [e.value for e in at.error]
+
+
+def test_dataset_page_loads_latin1_file():
+    at = _upload("name,v\ncaf\xe9,1\nna\xefve,2\n".encode("latin-1"))
+    assert not at.error
+    assert at.session_state["profile"].n_rows == 2
+
+
+def _with_data(df) -> AppTest:
+    from tests.conftest import make_profile
+
+    at = _app()
+    at.session_state["df"] = df
+    at.session_state["profile"] = make_profile(df)
+    at.run()
+    return at
+
+
+def test_assistant_invalid_plan_is_readable():
+    import pandas as pd
+
+    at = _with_data(pd.DataFrame({"a": range(30), "y": ["p", "q"] * 15}))
+    at.switch_page("pages/06_assistant.py").run()
+    at.selectbox(key="plan_task").set_value("classification").run()  # no target picked
+    next(b for b in at.button if b.label == "Confirm and run").click().run()
+    assert not at.exception, at.exception
+    errors = [e.value for e in at.error]
+    assert any("needs a target column" in e for e in errors), errors
+    assert not any("Value error" in e for e in errors)
+
+
+def test_assistant_class_with_one_member_shows_hint():
+    import pandas as pd
+
+    at = _with_data(pd.DataFrame({"a": range(30), "y": ["p"] * 29 + ["q"]}))
+    at.switch_page("pages/06_assistant.py").run()
+    at.selectbox(key="plan_task").set_value("classification").run()
+    at.selectbox(key="plan_target").set_value("y").run()
+    next(b for b in at.button if b.label == "Confirm and run").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["analysis"].status == "error"
+    assert any("fewer than two" in e.value for e in at.error), [e.value for e in at.error]
+    assert any("rare classes" in c.value for c in at.caption)
+
+
+def test_reports_page_with_failed_analysis_explains_instead_of_offering_report(
+    wine_df, wine_profile
+):
+    from doom.agent.orchestrator import execute_plan
+    from doom.contracts import DoomValidationError
+
+    def refuse(df, p):
+        raise DoomValidationError("Bad target.", "Pick another.")
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"classification": refuse})
+    assert analysis.status == "error"
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.run()
+    at.switch_page("pages/08_reports.py").run()
+    assert not at.exception, at.exception
+    assert any("Bad target." in e.value for e in at.error)
+    assert any("Pick another." in c.value for c in at.caption)
+    assert not at.get("download_button")
+
+
+def test_simulator_with_all_missing_feature_and_text_input():
+    """An all-missing input column gets a text box; blank predicts, text explains."""
+    import pandas as pd
+
+    from doom.agent.orchestrator import execute_plan
+
+    nan = float("nan")
+    df = pd.DataFrame({"a": range(30), "b": [nan] * 30, "y": [3 * i for i in range(30)]})
+    at = _with_data(df)
+    plan = TaskPlan(task="regression", target="y", features=["a", "b"], confirmed=True)
+    analysis = execute_plan(df, plan, at.session_state["profile"])
+    assert analysis.status != "error", analysis.error
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+    at.switch_page("pages/07_simulator.py").run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    at.text_input(key="sim_b").input("abc").run()
+    assert not at.exception, at.exception
+    assert any("couldn't make a prediction" in e.value for e in at.error)
+    assert any("number columns need numbers" in c.value for c in at.caption)

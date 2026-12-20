@@ -20,6 +20,15 @@ if analysis is None:
     nav.link("assistant", "Go to Assistant")
     st.stop()
 
+if analysis.status == "error":
+    # Nothing to report: say why the analysis failed and how to fix it instead.
+    show_error(
+        DoomValidationError(analysis.error or "The analysis failed.", analysis.error_hint or "")
+    )
+    st.info("Fix the problem and run the analysis again to get a report.")
+    nav.link("assistant", "Go to Assistant")
+    st.stop()
+
 llm, _ = state.llm()
 paragraphs = explain(analysis)
 if llm is not None and st.toggle(

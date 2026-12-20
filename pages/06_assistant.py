@@ -12,7 +12,7 @@ from doom.agent.planner import PlanProposal, interpret_question, proposed_featur
 from doom.config import get_settings
 from doom.contracts import METRICS, MODELS, TaskPlan
 from ui import nav, state
-from ui.common import need_dataset
+from ui.common import invalid_plan_message, need_dataset
 
 st.title("Assistant")
 if not need_dataset():
@@ -146,7 +146,8 @@ if st.button("Confirm and run", type="primary"):
             source=proposal.source if proposal and draft and draft.task == task else "manual",
         )
     except ValidationError as exc:
-        st.error("This plan isn't valid: " + "; ".join(e["msg"] for e in exc.errors()))
+        st.error("This plan isn't valid: " + invalid_plan_message(exc))
+        st.caption("Fix the plan settings above and press Confirm and run again.")
     else:
         state.set_plan(plan)
         with st.spinner("Running the analysis…"):

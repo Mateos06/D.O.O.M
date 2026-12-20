@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import streamlit as st
+from pydantic import ValidationError
 
 from doom.contracts import DoomValidationError
 from ui import nav
@@ -12,6 +13,16 @@ def show_error(exc: DoomValidationError) -> None:
     st.error(exc.message)
     if exc.hint:
         st.caption(exc.hint)
+
+
+def invalid_plan_message(exc: ValidationError) -> str:
+    """Pydantic's errors as one readable sentence, without its "Value error, " prefix."""
+    parts = []
+    for err in exc.errors():
+        msg = str(err.get("msg", "")).removeprefix("Value error, ")
+        field = ".".join(str(x) for x in err.get("loc", ()))
+        parts.append(f"{field}: {msg}" if field else msg)
+    return "; ".join(parts)
 
 
 def show_unexpected_error() -> None:
