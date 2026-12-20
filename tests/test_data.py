@@ -413,3 +413,141 @@ def test_statistics_validation():
 
     assert "missing" in exc.value.message.lower()
     assert exc.value.hint
+
+
+def test_eda_histogram():
+    """Verify histogram frequencies."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = pd.DataFrame({"Age": [20, 25, 30, 35, 40]})
+    profile = profile_dataset(df)
+    result = run_statistics(df, TaskPlan(task="statistics"))
+    figures = dict(eda_figures(df, profile, result))
+
+    assert sum(figures["Histogram: Age"].data[0].y) == 5
+
+
+def test_eda_box_plot():
+    """Verify quartiles and whiskers."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = pd.DataFrame({"Age": [1, 2, 3, 4, 100]})
+    profile = profile_dataset(df)
+    result = run_statistics(df, TaskPlan(task="statistics"))
+    figures = dict(eda_figures(df, profile, result))
+
+    box = figures["Box plot: Age"].data[0]
+
+    assert box.q1[0] == 2
+    assert box.median[0] == 3
+    assert box.q3[0] == 4
+    assert box.lowerfence[0] == 1
+    assert box.upperfence[0] == 4
+
+
+def test_eda_missingness():
+    """Verify missing values and percentages."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = pd.DataFrame({"Age": [20, None, 30, 35]})
+    profile = profile_dataset(df)
+    result = run_statistics(df, TaskPlan(task="statistics"))
+    figures = dict(eda_figures(df, profile, result))
+
+    missing = figures["Missing values"].data[0]
+
+    assert missing.x[0] == 1
+    assert missing.customdata[0] == 25
+
+
+def test_eda_correlation_heatmap():
+    """Verify known correlation values."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = pd.DataFrame(
+        {
+            "X": [1, 2, 3, 4],
+            "Y": [4, 3, 2, 1],
+        }
+    )
+
+    profile = profile_dataset(df)
+    result = run_statistics(df, TaskPlan(task="statistics"))
+    figures = dict(eda_figures(df, profile, result))
+
+    heatmap = figures["Correlation heatmap"].data[0]
+
+    assert heatmap.z[0][0] == pytest.approx(1)
+    assert heatmap.z[0][1] == pytest.approx(-1)
+    assert heatmap.zmin == -1
+    assert heatmap.zmax == 1
+
+
+def test_eda_categorical_dataset():
+    """Handle datasets without numeric columns."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = pd.DataFrame(
+        {
+            "City": ["Tirana", "Shkodra", "Durres"],
+        }
+    )
+
+    profile = profile_dataset(df)
+    result = run_statistics(df, TaskPlan(task="statistics"))
+    figures = eda_figures(df, profile, result)
+
+    assert len(figures) == 1
+    assert figures[0][0] == "Missing values"
+
+
+def test_eda_wine_dataset(wine_df):
+    """Generate charts for the Wine dataset."""
+    from doom.visualization.eda_charts import eda_figures
+
+    profile = profile_dataset(wine_df)
+    result = run_statistics(wine_df, TaskPlan(task="statistics"))
+
+    figures = eda_figures(wine_df, profile, result)
+
+    assert len(figures) == 30
+
+    for title, figure in figures:
+        assert title
+        assert figure.to_html(full_html=False)
+
+
+def test_eda_report_integration(monkeypatch):
+    """Verify chart storage and HTML report integration."""
+    from doom.agent.orchestrator import execute_plan
+    from doom.reporting.generator import generate_report
+    from doom.visualization.eda_charts import eda_figures
+    from ui import state
+
+    df = pd.DataFrame({"Age": [20, 25, 30, 35, 40]})
+    profile = profile_dataset(df)
+
+    plan = TaskPlan(task="statistics", confirmed=True)
+    analysis = execute_plan(df, plan, profile)
+
+    assert analysis.status == "ok"
+
+    figures = eda_figures(df, profile, analysis.results)
+
+    session = {}
+    monkeypatch.setattr(state.st, "session_state", session)
+
+    for title, figure in figures:
+        state.add_figure(title, figure)
+
+    assert len(session["figures"]) == 4
+
+    report = generate_report(
+        analysis,
+        figures=session["figures"],
+    ).decode("utf-8")
+
+    assert report.count('class="plotly-graph-div"') == 4
+
+    for title, _ in figures:
+        assert title in report
