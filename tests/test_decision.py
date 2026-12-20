@@ -248,6 +248,27 @@ def test_polish_keeps_numbers_or_reverts():
     assert numbers_in("1,234 and 0.5%") == ["0.5%", "1234"]
 
 
+def test_multiclass_importance_shown_as_magnitude(wine_df, wine_profile):
+    """Three or more classes: importances are sizes, so no sign and a note saying so."""
+    from doom.agent.explanations import importance_label
+    from doom.visualization.model_charts import experiment_figures
+
+    binary = make_experiment(classes=["0", "1"])
+    multi = make_experiment(
+        classes=["0", "1", "2"], feature_importance={"proline": 0.8, "hue": 0.2}
+    )
+    text = " ".join(explain(_analysis(wine_df, wine_profile, multi)))
+    assert "proline (0.800)" in text and "+0.800" not in text
+    assert "strength, not direction" in text
+    assert "+0.800" in " ".join(explain(_analysis(wine_df, wine_profile, binary)))
+    assert importance_label(multi) == "Mean absolute coefficient"
+    assert importance_label(binary) == "Coefficient"
+    figure = dict(experiment_figures(multi))["Feature importance"]
+    assert figure.layout.xaxis.title.text == "Mean absolute coefficient"
+    html = generate_report(_analysis(wine_df, wine_profile, multi), figures=[]).decode()
+    assert "<h2>Feature importance (mean absolute coefficient)</h2>" in html
+
+
 def test_report_html(wine_df, wine_profile):
     analysis = _analysis(wine_df, wine_profile, make_experiment())
     html = generate_report(analysis).decode()

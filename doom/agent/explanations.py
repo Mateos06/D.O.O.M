@@ -42,6 +42,39 @@ IMPORTANCE_CAVEAT = {
     "permutation": "Permutation importance measures how much the test score drops when a "
     "feature is shuffled.",
 }
+_MAGNITUDE_NOTE = (
+    "With more than two classes, each value is the average size of the feature's "
+    "coefficients across the classes, so it shows strength, not direction."
+)
+_IMPORTANCE_AXIS = {
+    "coefficient": "Coefficient",
+    "impurity": "Impurity-based importance",
+    "permutation": "Decrease in score",
+}
+
+
+def importance_is_magnitude(r: ExperimentResult) -> bool:
+    """True when coefficient importances are unsigned magnitudes (three or more classes)."""
+    return (
+        r.importance_kind == "coefficient"
+        and r.task == "classification"
+        and len(r.classes or []) > 2
+    )
+
+
+def importance_label(r: ExperimentResult) -> str:
+    """Short name for the importance values, for chart axes and headings."""
+    if importance_is_magnitude(r):
+        return "Mean absolute coefficient"
+    return _IMPORTANCE_AXIS.get(r.importance_kind or "", "Importance")
+
+
+def importance_caveat(r: ExperimentResult) -> str:
+    """What the importance values can and can't tell you."""
+    caveat = IMPORTANCE_CAVEAT.get(r.importance_kind or "", "")
+    if importance_is_magnitude(r):
+        caveat = f"{caveat} {_MAGNITUDE_NOTE}"
+    return caveat.strip()
 
 
 def metric_name(m: str) -> str:
@@ -85,11 +118,9 @@ def _experiment(r: ExperimentResult) -> list[str]:
         out.append(f"Cross-validation {metric_name(m)} on the training data: {parts}.")
     if r.feature_importance:
         top = sorted(r.feature_importance.items(), key=lambda kv: -abs(kv[1]))[:3]
-        names = ", ".join(
-            f"{k} ({v:+.3f})" if r.importance_kind == "coefficient" else f"{k} ({v:.3f})"
-            for k, v in top
-        )
-        caveat = IMPORTANCE_CAVEAT.get(r.importance_kind or "", "")
+        signed = r.importance_kind == "coefficient" and not importance_is_magnitude(r)
+        names = ", ".join(f"{k} ({v:+.3f})" if signed else f"{k} ({v:.3f})" for k, v in top)
+        caveat = importance_caveat(r)
         out.append(f"The features the model relies on most are {names}. {caveat}".strip())
     return out
 
