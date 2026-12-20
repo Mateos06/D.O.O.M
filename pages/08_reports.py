@@ -59,7 +59,19 @@ else:
         type="primary",
         file_name=f"doom-report-{analysis.task}-{date.today().isoformat()}.html",
     )
-    st.caption("To get a PDF, open the HTML report in a browser and print it to PDF.")
+
+try:
+    pdf = generate_report(analysis, "pdf", explanations=paragraphs)
+except DoomValidationError as exc:
+    show_error(exc)
+else:
+    st.download_button(
+        "Download PDF report",
+        data=pdf,
+        mime="application/pdf",
+        file_name=f"doom-report-{analysis.task}-{date.today().isoformat()}.pdf",
+    )
+    st.caption("The PDF has the same numbers; the interactive charts are in the HTML report.")
 
 # --- Save the experiment (S-05) -----------------------------------------------------------
 try:
