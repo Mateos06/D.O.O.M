@@ -10,7 +10,6 @@ from doom.data.loader import load_and_profile
 from ui import nav, state
 from ui.common import show_error
 
-
 st.html(
     """
     <style>
@@ -230,9 +229,8 @@ with title_col:
     st.title("Dataset")
     st.caption("Active dataset · Ready for analysis")
 
-with upload_col:
-    with st.expander("Replace dataset"):
-        render_upload()
+with upload_col, st.expander("Replace dataset"):
+    render_upload()
 
 
 # Dataset metrics
