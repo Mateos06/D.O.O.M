@@ -37,10 +37,7 @@ def run_statistics(
     warnings = []
 
     # Select columns for analysis
-    if plan.features is not None:
-        selected = df[plan.features]
-    else:
-        selected = df
+    selected = df[plan.features] if plan.features is not None else df
 
     # Select numeric columns
     numeric_df = selected.select_dtypes(include="number")
