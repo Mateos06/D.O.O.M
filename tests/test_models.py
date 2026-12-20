@@ -475,3 +475,29 @@ def test_model_pages_prompt_for_confirmed_analysis(wine_df, wine_profile, page, 
     assert not app.exception, app.exception
     assert any(task_label in info.value and "Assistant" in info.value for info in app.info)
     assert not app.get("plotly_chart")
+
+
+def test_coefficient_importance_by_number_of_rows():
+    """Hand-computed: binary/regression keep the signed row; multiclass averages |coef|."""
+    from doom.ml.experiment import _coefficient_importance
+
+    assert _coefficient_importance(np.array([0.5, -2.0])) == [0.5, -2.0]
+    assert _coefficient_importance(np.array([[0.5, -2.0]])) == [0.5, -2.0]
+    multiclass = np.array([[1.0, -0.2], [-0.4, 0.1], [-0.6, 0.1]])  # columns sum to zero
+    assert _coefficient_importance(multiclass) == pytest.approx([2.0 / 3, 0.4 / 3])
+
+
+def test_multiclass_logistic_importance_is_not_zero(wine_df):
+    """Regression: the signed mean of multinomial coefficients is always ~0 (bug in A-11)."""
+    plan = TaskPlan(
+        task="classification",
+        target="class",
+        models=["logistic_regression"],
+        confirmed=True,
+    )
+    result = run_experiment(wine_df, plan)
+    assert result.selected_model == "logistic_regression"
+    importance = result.feature_importance
+    assert importance and set(importance) == set(wine_df.columns) - {"class"}  # no prefixes
+    assert max(abs(v) for v in importance.values()) > 0.1
+    assert all(v >= 0 for v in importance.values())  # magnitudes for multiclass
