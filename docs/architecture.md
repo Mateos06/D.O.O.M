@@ -45,11 +45,11 @@ flowchart LR
 | Layer | Path | Owner | Depends on |
 |---|---|---|---|
 | Contracts | `doom/contracts.py` | All three | Pydantic only |
-| Data engine | `doom/data/` | Reina Qose | contracts |
+| Data engine | `doom/data/`, `doom/visualization/eda_charts.py` | Reina Qose | contracts |
 | Model engine | `doom/ml/`, `doom/visualization/model_charts.py` | Mateos Sharka | contracts, data (preprocessing) |
 | Agent | `doom/agent/` (LLM layer, intent rules, planner, orchestrator, explanations) | Blevis Allushi | contracts, engines through the allow-list |
 | Decision | `doom/decision/simulator.py` | Blevis Allushi | contracts |
-| Reporting | `doom/reporting/` | Blevis Allushi | contracts, chart modules |
+| Reporting | `doom/reporting/` | Blevis Allushi | contracts, explanations, chart modules |
 | App | `app.py`, `ui/`, `pages/` | Each page's owner; shell by Blevis | everything above |
 
 Nothing under `doom/` imports Streamlit, so the engines can be tested and reused without
@@ -64,7 +64,7 @@ so it can be validated, compared in tests and serialised to JSON.
 |---|---|---|
 | `DatasetProfile`, `FeatureSchema` | `profile_dataset` | planner, orchestrator, pages |
 | `TaskPlan` | planner or the confirmation form | orchestrator, engines |
-| `StatisticsResult` | `run_statistics` | pages, report |
+| `StatisticsResult` | `run_statistics` | Data analysis, report |
 | `ExperimentResult` | `run_experiment` | Model Arena, What-if, report |
 | `ClusteringResult` | `run_clustering` | Cluster Explorer, report |
 | `AnalysisResult` | `execute_plan` | every result page, report |
@@ -100,7 +100,7 @@ Changing a contract needs all three team members to agree.
 ## App state
 
 The app keeps one chain of state per browser session in `ui/state.py`:
-dataset → profile → proposal → plan → analysis → what-if row. Changing an earlier stage
+dataset → profile → proposal → plan → analysis → charts → what-if row. Changing an earlier stage
 clears every later one, so a page never shows results from older data or an older plan.
 
 Pages are thin: each one shows widgets, calls one `doom/` function per user action and
