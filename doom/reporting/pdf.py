@@ -322,7 +322,7 @@ def build_story(context: dict[str, Any]) -> list[Any]:
     if clustering:
         _clustering_sections(b, clustering)
     if statistics and statistics.summary:
-        _statistics_section(b, statistics)
+        _statistics_section(b, statistics, context["stat_names"])
 
     if a.results is not None:
         b.gap(3)
@@ -453,9 +453,8 @@ def _stat(value: float | None) -> str:
     return f"{value:.4g}"
 
 
-def _statistics_section(b: _Builder, statistics: Any) -> None:
+def _statistics_section(b: _Builder, statistics: Any, stat_names: list[str]) -> None:
     b.heading("Summary statistics")
-    stat_names = list(next(iter(statistics.summary.values())).keys())
     # Spaces, not underscores, so a long header wraps between words.
     rows = [["Column", *(name.replace("_", " ") for name in stat_names)]]
     for col, stats in statistics.summary.items():

@@ -18,7 +18,9 @@ Team: Reina Qose · Mateos Sharka · Blevis Allushi.
 | Assistant (question → plan → confirm), orchestrator, what-if simulator, explanations, HTML and PDF reports, saved experiments, app shell, CI | Blevis Allushi | Built, with tests |
 
 All three engines and every page are built. The full flow (CSV → plan → run → results →
-report) works end to end on both benchmarks, without an LLM. Still
+report) works end to end on both benchmarks, without an LLM. Random Forest, tree
+tuning, permutation importance and hierarchical clustering are available
+[from Python](docs/methodology.md#optional-python-api-features), not yet in the app. Still
 open: edge-case test files (odd CSVs), a bug bash across the team, and the release.
 
 A [sample report](docs/sample_report.html), generated from the Wine benchmark, shows what

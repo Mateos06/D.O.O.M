@@ -48,7 +48,7 @@ from doom.contracts import (
     RunMetadata,
     TaskPlan,
 )
-from doom.data import build_preprocessor
+from doom.data import build_preprocessor, leakage_warnings
 from doom.data.profiler import dataset_hash, is_iso_date_text
 
 _CLASSIFICATION_METRICS = {
@@ -69,6 +69,13 @@ _PERMUTATION_REPEATS = 5
 
 def _validation(message: str, hint: str) -> DoomValidationError:
     return DoomValidationError(message, hint)
+
+
+def _only_dates() -> DoomValidationError:
+    return _validation(
+        "Every selected input column holds dates, which the models can't use.",
+        "Pick other columns, or add numbers derived from the dates, such as the year or month.",
+    )
 
 
 def _is_id_like(column: str) -> bool:
@@ -324,6 +331,8 @@ def run_experiment(
         )
 
     features, numeric_features, categorical_features = _feature_columns(df, plan)
+    if not features and plan.features:
+        raise _only_dates()  # dates are the only thing removed from an explicit list
     if not features:
         raise _validation(
             "No usable input features remain.",
@@ -395,7 +404,9 @@ def run_experiment(
     used_features = [
         name for name in features if name in numeric_features or name in usable_categories
     ]
-    if not used_features or not X_train[used_features].notna().any().any():
+    if not used_features:
+        raise _only_dates()
+    if not X_train[used_features].notna().any().any():
         raise _validation(
             "All selected features are missing in the training data.",
             "Select features with observed training values.",
@@ -543,6 +554,8 @@ def run_experiment(
             f"Left out as dates: {names}. Dates are not used as model inputs; add numbers "
             "derived from them (such as the year or month) as columns to use them."
         )
+    # Training rows only: the holdout stays unseen until the final score.
+    warnings.extend(leakage_warnings(X_train[used_features], y_train))
     duplicate_share = float(df.duplicated().mean())
     if duplicate_share > 0.01:
         warnings.append(

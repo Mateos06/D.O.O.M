@@ -89,6 +89,20 @@ def new_plan_form() -> None:
     st.session_state["plan_form"] = get("plan_form", 0) + 1
 
 
+def sim_key(feature: str) -> str:
+    """Key for a what-if input. It changes with :func:`new_sim_form`, like a plan key."""
+    return f"sim_{feature}@{get('sim_form', 0)}"
+
+
+def new_sim_form() -> None:
+    """Show the what-if inputs with their starting values again.
+
+    Dropping the old values isn't enough: the browser would keep showing them while the
+    prediction used the starting ones.
+    """
+    st.session_state["sim_form"] = get("sim_form", 0) + 1
+
+
 @st.cache_resource(show_spinner=False)
 def llm() -> tuple[LLMClient | None, str | None]:
     return get_llm(get_settings())

@@ -178,6 +178,38 @@ def engine_plan(plan: TaskPlan, profile: DatasetProfile) -> TaskPlan:
     return plan.model_copy(update={"features": features})
 
 
+def _labelled_rows(df: pd.DataFrame, plan: TaskPlan) -> pd.DataFrame:
+    """The rows a supervised model can learn from: those with a target value."""
+    if plan.task not in SUPERVISED_TASKS or not df[plan.target].isna().any():
+        return df
+    return df[df[plan.target].notna()].reset_index(drop=True)
+
+
+def _note_unlabelled_rows(
+    result: ExperimentResult, n_dropped: int, plan: TaskPlan, profile: DatasetProfile
+) -> ExperimentResult:
+    """Record the rows left out, and keep the hash of the file the user uploaded."""
+    rows = "1 row has" if n_dropped == 1 else f"{n_dropped:,} rows have"
+    metadata = result.run_metadata
+    return result.model_copy(
+        update={
+            "warnings": [
+                f"{rows} no value for '{plan.target}' and took no part in training or testing.",
+                *result.warnings,
+            ],
+            "run_metadata": metadata.model_copy(
+                update={
+                    "dataset_hash": profile.dataset_hash,
+                    "preprocessing": {
+                        **metadata.preprocessing,
+                        "rows_without_target_left_out": n_dropped,
+                    },
+                }
+            ),
+        }
+    )
+
+
 def execute_plan(
     df: pd.DataFrame,
     confirmed_plan: TaskPlan,
@@ -194,7 +226,10 @@ def execute_plan(
         validate_plan(df, plan, profile)
         engine = engines[plan.task] if engines is not None else resolve_engine(plan.task)
         # The analysis keeps the plan as confirmed; the engine gets explicit columns.
-        result = engine(df, engine_plan(plan, profile))
+        rows = _labelled_rows(df, plan)
+        result = engine(rows, engine_plan(plan, profile))
+        if len(rows) < len(df) and isinstance(result, ExperimentResult):
+            result = _note_unlabelled_rows(result, len(df) - len(rows), plan, profile)
     except DoomValidationError as exc:
         return AnalysisResult(**base, status="error", error=exc.message, error_hint=exc.hint)
     except Exception:  # an engine bug must not crash the app

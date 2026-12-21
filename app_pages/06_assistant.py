@@ -205,6 +205,9 @@ if analysis:
     else:
         for para in explain(analysis):
             st.write(para)
+        if analysis.task != "statistics":  # those are listed on the Data analysis page
+            for warning in analysis.results.warnings:
+                st.warning(warning)
         if analysis.limitations:
             with st.expander("Limitations"):
                 for item in analysis.limitations:
@@ -215,4 +218,6 @@ if analysis:
             nav.link("simulator", "Try what-if", container=cols[1])
         elif analysis.task == "unsupervised":
             nav.link("clusters", container=cols[0])
+        else:
+            nav.link("analysis", container=cols[0])
         nav.link("reports", "Download report", container=cols[2])

@@ -118,7 +118,6 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-
 
   {% if statistics and statistics.summary %}
   <h2>Summary statistics</h2>
-  {% set stat_names = (statistics.summary.values()|first).keys()|list %}
   <div class="scroll"><table>
     <tr><th>Column</th>{% for s in stat_names %}<th>{{ s }}</th>{% endfor %}</tr>
     {% for col, stats in statistics.summary.items() %}

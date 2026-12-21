@@ -8,6 +8,15 @@ from doom.decision.simulator import CAUSAL_CAVEAT, default_base_row, simulate
 from ui import nav, state
 from ui.common import need_dataset, show_error
 
+
+def _shown(value, digits: int = 5, sign: str = "") -> str:
+    """A prediction as text: numbers rounded for reading, class labels as they are."""
+    if isinstance(value, float):
+        whole = abs(value) >= 10 ** (digits - 1)  # "12,346", never "1.23e+04"
+        return f"{value:{sign},.0f}" if whole else f"{value:{sign},.{digits}g}"
+    return str(value)
+
+
 st.title("What-if")
 if not need_dataset():
     st.stop()
@@ -36,9 +45,7 @@ st.write(
     f"Start from a typical row (medians and most common values), change some inputs, "
     f"and compare the predicted **{analysis.plan.target}**."
 )
-if st.button("Reset to the typical row"):
-    for f in features:
-        st.session_state.pop(f"sim_{f}", None)
+st.button("Reset to the typical row", on_click=state.new_sim_form)
 
 changes = {}
 cols = st.columns(3)
@@ -52,21 +59,23 @@ for i, f in enumerate(features):
             f,
             options,
             index=options.index(str(value)) if str(value) in options else 0,
-            key=f"sim_{f}",
+            key=state.sim_key(f),
         )
     elif isinstance(value, bool):
-        changes[f] = col.checkbox(f, value=value, key=f"sim_{f}")
+        changes[f] = col.checkbox(f, value=value, key=state.sim_key(f))
     elif isinstance(value, (int, float)):
         lo, hi = result.feature_ranges.get(f, (None, None))
         changes[f] = col.number_input(
             f,
             value=float(value),
-            key=f"sim_{f}",
+            key=state.sim_key(f),
             format="%g",
             help=f"Training range: {lo:g} to {hi:g}" if lo is not None else None,
         )
     else:
-        changes[f] = col.text_input(f, value="" if value is None else str(value), key=f"sim_{f}")
+        changes[f] = col.text_input(
+            f, value="" if value is None else str(value), key=state.sim_key(f)
+        )
 
 try:
     pred = simulate(
@@ -83,9 +92,9 @@ except DoomValidationError as exc:
 
 st.subheader("Prediction")
 m1, m2 = st.columns(2)
-m1.metric("Typical row", str(pred.base_prediction))
-delta = f"{pred.difference:+.3g}" if pred.difference is not None else None
-m2.metric("Your scenario", str(pred.simulated_prediction), delta=delta)
+m1.metric("Typical row", _shown(pred.base_prediction))
+delta = _shown(pred.difference, 3, "+") if pred.difference else None  # no arrow for "+0"
+m2.metric("Your scenario", _shown(pred.simulated_prediction), delta=delta)
 if pred.changed_features:
     st.caption("Changed: " + ", ".join(pred.changed_features))
 
