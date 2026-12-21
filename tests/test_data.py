@@ -6,6 +6,7 @@ import pytest
 from doom.config import Settings
 from doom.contracts import DoomValidationError, TaskPlan
 from doom.data import (
+    leakage_warnings,
     load_csv,
     profile_dataset,
     run_statistics,
@@ -780,3 +781,87 @@ def test_dataset_change_clears_results(monkeypatch):
 
     for stage in ("proposal", "plan", "analysis", "figures", "sim_base"):
         assert stage not in session
+
+
+def test_decimal_comma_columns_load_as_numbers():
+    """A European Excel export: ";" between columns and "," as the decimal sign."""
+    data = (
+        b"item;price;weight;stock;code\n"
+        b"a;12,50;1.234,5;3;1,250\n"
+        b"b;-0,99;950;4;2,500\n"
+        b"c;;12,25;5;3,750\n"
+    )
+
+    df = load_csv(data, max_bytes=1024)
+
+    assert df["price"].tolist()[:2] == [12.5, -0.99]
+    assert pd.isna(df["price"][2])
+    assert df["weight"].tolist() == [1234.5, 950.0, 12.25]
+    # "1,250" alone is ambiguous; the other columns show the comma is the decimal sign.
+    assert df["code"].tolist() == [1.25, 2.5, 3.75]
+    assert df["stock"].tolist() == [3, 4, 5]
+    assert df["item"].tolist() == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"a;n\n1;1,250\n2;2,500\n",  # 1.25 or 1250: don't guess
+        b"a;n\n1;1,5\n2;about 2,5\n",  # not all numbers
+        b'a,n\n1,"1,5"\n2,"2,5"\n',  # comma-separated file
+    ],
+)
+def test_unclear_commas_stay_text(data):
+    df = load_csv(data, max_bytes=1024)
+
+    assert not pd.api.types.is_numeric_dtype(df["n"])
+
+
+def test_windows_encoding_keeps_euro_sign_and_quotes():
+    df = load_csv("name,price €\nCafé ’x’,3\n".encode("cp1252"), max_bytes=1024)
+
+    assert list(df.columns) == ["name", "price €"]
+    assert df["name"][0] == "Café ’x’"
+
+
+def test_an_empty_column_does_not_block_the_statistics():
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0], "notes": [float("nan")] * 3})
+
+    result = run_statistics(df, TaskPlan(task="statistics"))
+
+    assert result.summary["a"]["mean"] == 2.0
+    assert "notes" not in result.summary and "notes" not in result.correlations
+    assert result.warnings == ["Column 'notes' has no values and was left out."]
+
+    # Asking for that column by name, or having nothing else, is still an error.
+    with pytest.raises(DoomValidationError, match="only missing"):
+        run_statistics(df, TaskPlan(task="statistics", features=["notes"]))
+    with pytest.raises(DoomValidationError, match="only missing"):
+        run_statistics(df[["notes"]], TaskPlan(task="statistics"))
+
+
+def test_leakage_warnings_catch_copies_correlations_and_relabelled_targets():
+    target = pd.Series([0, 1, 0, 1, 1, 0, 1, 0, 1, 0] * 3, name="won")
+    noise = pd.Series([5, 1, 4, 4, 2, 8, 6, 3, 7, 9] * 3)
+    features = pd.DataFrame(
+        {
+            "copy": target,
+            "score": target * 10 + 3,
+            "label": target.map({0: "no", 1: "yes"}),
+            "flag": target.astype(bool),
+            "noise": noise,
+            "row_label": [f"r{i}" for i in range(30)],
+        }
+    )
+
+    warnings = leakage_warnings(features, target)
+
+    assert [w.split("'")[1] for w in warnings] == ["copy", "score", "label", "flag"]
+    assert "identical" in warnings[0] and "strong correlation" in warnings[1]
+    assert "value for value" in warnings[2]
+
+
+def test_leakage_warnings_need_enough_rows_to_judge_labels():
+    target = pd.Series(["a", "b", "a", "b"], name="y")
+
+    assert leakage_warnings(pd.DataFrame({"x": ["p", "q", "p", "q"]}), target) == []

@@ -16,6 +16,15 @@ from doom.data.validator import validate_column_names
 # compiled pattern: a Python loop over the bytes takes seconds on a 50 MB upload.
 _CONTROL_BYTES = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
+# Excel's "CSV" on Windows is cp1252 when it isn't UTF-8. It equals Latin-1 except for the
+# euro sign, curly quotes and dashes, which Latin-1 would turn into invisible characters.
+_ENCODINGS = ("utf-8-sig", "cp1252", "latin-1")
+
+# A number written with a decimal comma, with or without "." between thousands: "1.234,56".
+_COMMA_NUMBER = r"[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?"
+# "1,234" alone could be 1.234 or 1234. "0,125", "12,5" and "1.234,567" could not.
+_AMBIGUOUS_COMMA = r"[+-]?[1-9]\d{0,2},\d{3}"
+
 
 def _detect_delimiter(text: str) -> str:
     """Detect comma, semicolon or tab delimiters."""
@@ -40,6 +49,60 @@ def _detect_delimiter(text: str) -> str:
             [",", ";", "\t"],
             key=lambda delimiter: len(next(csv.reader([header], delimiter=delimiter))),
         )
+
+
+def _decode(raw_data: bytes) -> str:
+    """Decode the file with the first encoding that fits; Latin-1 accepts any bytes."""
+    for encoding in _ENCODINGS[:-1]:
+        try:
+            return raw_data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw_data.decode(_ENCODINGS[-1])
+
+
+def _convert_decimal_commas(df: pd.DataFrame) -> pd.DataFrame:
+    """Turn text columns of decimal-comma numbers ("12,5") into numbers.
+
+    Spreadsheets in much of Europe save CSVs this way, with ";" between columns. Left as
+    text, such a column looks like free text and is silently dropped from every analysis.
+    A column where every value fits "1,234" could also hold thousands, so it is converted
+    only if another column of the same file shows that the comma is the decimal sign.
+    """
+    candidates: list[str] = []
+    comma_is_decimal = False
+    for column in df.columns:
+        if not (
+            pd.api.types.is_string_dtype(df[column]) or pd.api.types.is_object_dtype(df[column])
+        ):
+            continue
+        values = df[column].dropna().astype(str).str.strip()
+        # A few values settle it for most text columns, without scanning the whole file.
+        if values.empty or not values.head(100).str.fullmatch(_COMMA_NUMBER).all():
+            continue
+        if not values.str.fullmatch(_COMMA_NUMBER).all():
+            continue
+        with_comma = values[values.str.contains(",", regex=False)]
+        if with_comma.empty:
+            continue
+        candidates.append(column)
+        if not with_comma.str.fullmatch(_AMBIGUOUS_COMMA).all():
+            comma_is_decimal = True
+
+    if not comma_is_decimal:
+        return df
+    return df.assign(
+        **{
+            column: pd.to_numeric(
+                df[column]
+                .astype("string")
+                .str.strip()
+                .str.replace(".", "", regex=False)
+                .str.replace(",", ".", regex=False)
+            ).astype(float)
+            for column in candidates
+        }
+    )
 
 
 def _readable_size(n_bytes: int) -> str:
@@ -114,11 +177,7 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
         )
 
     # Detect encoding
-    try:
-        text = raw_data.decode("utf-8-sig")
-
-    except UnicodeDecodeError:
-        text = raw_data.decode("latin-1")
+    text = _decode(raw_data)
 
     # Reject whitespace-only files
     if not text.strip():
@@ -206,7 +265,8 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
             "Include at least one data row.",
         )
 
-    return df
+    # In a comma-separated file the comma can't be the decimal sign
+    return df if delimiter == "," else _convert_decimal_commas(df)
 
 
 def load_and_profile(

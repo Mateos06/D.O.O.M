@@ -12,6 +12,63 @@ from doom.contracts import (
 )
 from doom.data.validator import validate_dataset
 
+#: A feature this strongly correlated with the target probably contains the answer.
+LEAKAGE_CORRELATION = 0.95
+#: Columns with more distinct values than this are not compared value by value.
+_MAX_MATCHED_VALUES = 50
+
+_LEAKAGE_HINT = "If it is derived from the target or only known afterwards, leave it out."
+
+
+def _is_number(series: pd.Series) -> bool:
+    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
+
+
+def _matches_one_to_one(feature: pd.Series, target: pd.Series) -> bool:
+    """True if every value of one column goes with exactly one value of the other."""
+    pairs = pd.DataFrame({"feature": feature, "target": target}).dropna()
+    n_target = pairs["target"].nunique()
+    if not 2 <= n_target <= _MAX_MATCHED_VALUES or len(pairs) < 5 * n_target:
+        return False
+    return pairs["feature"].nunique() == n_target and len(pairs.drop_duplicates()) == n_target
+
+
+def leakage_warnings(features: pd.DataFrame, target: pd.Series) -> list[str]:
+    """Warn about feature columns that seem to give the target away.
+
+    Three signs: a copy of the target, a near-perfect correlation with a numeric target,
+    and the same labels under other names (0/1 next to "no"/"yes").
+    """
+    warnings = []
+    finite_target = target.replace([np.inf, -np.inf], np.nan) if _is_number(target) else None
+
+    for column in features.columns:
+        feature = features[column]
+
+        if feature.equals(target):
+            warnings.append(
+                f"Potential data leakage: '{column}' is identical to target '{target.name}'. "
+                f"{_LEAKAGE_HINT}"
+            )
+            continue
+
+        if finite_target is not None and _is_number(feature):
+            correlation = feature.replace([np.inf, -np.inf], np.nan).corr(finite_target)
+            if pd.notna(correlation) and abs(correlation) >= LEAKAGE_CORRELATION:
+                warnings.append(
+                    f"Potential data leakage: '{column}' has a strong correlation with "
+                    f"'{target.name}' ({correlation:.3f}). {_LEAKAGE_HINT}"
+                )
+                continue
+
+        if _matches_one_to_one(feature, target):
+            warnings.append(
+                f"Potential data leakage: '{column}' matches '{target.name}' value for value. "
+                f"{_LEAKAGE_HINT}"
+            )
+
+    return warnings
+
 
 def run_statistics(
     df: pd.DataFrame,
@@ -25,11 +82,21 @@ def run_statistics(
             "Select the statistical analysis task.",
         )
 
+    # Describing every column: empty ones are reported, not a reason to refuse the rest
+    empty_columns = []
+    features = plan.features
+    if features is None and isinstance(df, pd.DataFrame):
+        empty_columns = [column for column in df.columns if df[column].isna().all()]
+        if len(empty_columns) < df.shape[1]:
+            features = [column for column in df.columns if column not in empty_columns]
+        else:
+            empty_columns = []
+
     # Validate dataset before statistical analysis
     validate_dataset(
         df,
         target=plan.target,
-        features=plan.features,
+        features=features,
     )
 
     summary = {}
@@ -37,7 +104,7 @@ def run_statistics(
     warnings = []
 
     # Select columns for analysis
-    selected = df[plan.features] if plan.features is not None else df
+    selected = df[features] if features is not None else df
 
     # Select numeric columns
     numeric_df = selected.select_dtypes(include="number")
@@ -118,45 +185,16 @@ def run_statistics(
     for column in df.columns:
         missing_count = int(df[column].isna().sum())
 
-        if missing_count > 0:
+        if column in empty_columns:
+            warnings.append(f"Column '{column}' has no values and was left out.")
+
+        elif missing_count > 0:
             warnings.append(f"Column '{column}' contains {missing_count} missing values.")
 
     # Check for possible target leakage
     if plan.target is not None:
-        target = df[plan.target]
-
-        for column in selected.columns:
-            if column == plan.target:
-                continue
-
-            feature = df[column]
-
-            if feature.equals(target):
-                warnings.append(
-                    f"Potential data leakage: '{column}' is identical to target '{plan.target}'."
-                )
-
-            elif pd.api.types.is_numeric_dtype(feature) and pd.api.types.is_numeric_dtype(target):
-                correlation = feature.replace(
-                    [np.inf, -np.inf],
-                    np.nan,
-                ).corr(
-                    target.replace(
-                        [np.inf, -np.inf],
-                        np.nan,
-                    )
-                )
-
-                if (
-                    pd.notna(correlation)
-                    and math.isfinite(correlation)
-                    and abs(correlation) >= 0.95
-                ):
-                    warnings.append(
-                        f"Potential data leakage: '{column}' "
-                        f"has a strong correlation with "
-                        f"'{plan.target}' ({correlation:.3f})."
-                    )
+        others = selected.drop(columns=plan.target, errors="ignore")
+        warnings.extend(leakage_warnings(others, df[plan.target]))
 
     return StatisticsResult(
         summary=summary,
