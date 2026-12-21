@@ -17,14 +17,20 @@ from doom.contracts import (
     ExperimentResult,
     TaskPlan,
 )
-from doom.ml import experiment, run_clustering, run_experiment
+from doom.ml import (
+    clustering,
+    experiment,
+    run_clustering,
+    run_experiment,
+    run_hierarchical_clustering,
+)
 from doom.ml.experiment import (
     _CLASSIFICATION_METRICS,
     _REGRESSION_METRICS,
     _holdout_diagnostics,
 )
 from doom.reporting.generator import generate_report
-from doom.visualization.model_charts import clustering_figures, experiment_figures
+from doom.visualization.model_charts import clustering_figures, experiment_figures, hierarchy_figure
 from tests.conftest import make_experiment, make_profile
 from ui import state
 
@@ -598,6 +604,140 @@ def test_coefficient_importance_by_number_of_rows():
     assert _coefficient_importance(np.array([[0.5, -2.0]])) == [0.5, -2.0]
     multiclass = np.array([[1.0, -0.2], [-0.4, 0.1], [-0.6, 0.1]])  # columns sum to zero
     assert _coefficient_importance(multiclass) == pytest.approx([2.0 / 3, 0.4 / 3])
+
+
+@pytest.mark.parametrize("task", ["classification", "regression"])
+def test_random_forest_is_an_opt_in_candidate_with_a_dummy(wine_df, task):
+    plan = TaskPlan(task=task, target="class", random_state=13)
+    original = run_experiment(wine_df, plan)
+    result = run_experiment(wine_df, plan, include_random_forest=True)
+    repeat = run_experiment(wine_df, plan, include_random_forest=True)
+
+    assert "random_forest" not in [score.name for score in original.leaderboard]
+    assert "random_forest" in [score.name for score in result.leaderboard]
+    assert result.baseline == original.baseline
+    assert result.run_metadata.model_params["random_forest"]["random_state"] == 13
+    assert result.leaderboard == repeat.leaderboard
+
+
+def test_permutation_importance_scores_raw_features_on_cv_validation_rows(monkeypatch):
+    rng = np.random.default_rng(42)
+    df = pd.DataFrame({"signal": [0, 1] * 40, "noise": rng.normal(size=80), "target": [0, 1] * 40})
+    plan = TaskPlan(task="classification", target="target", models=["decision_tree"])
+    train, holdout = train_test_split(
+        df.index, stratify=df["target"], test_size=plan.test_size, random_state=plan.random_state
+    )
+    original = experiment.permutation_importance
+    validated = []
+
+    def record_importance(estimator, inputs, target, **kwargs):
+        assert set(inputs.index).isdisjoint(holdout)
+        validated.extend(inputs.index)
+        return original(estimator, inputs, target, **kwargs)
+
+    monkeypatch.setattr(experiment, "permutation_importance", record_importance)
+    result = run_experiment(df, plan, use_permutation_importance=True)
+    assert sorted(validated) == sorted(train)
+    assert result.importance_kind == "permutation"
+    assert result.feature_importance["signal"] > 0.2
+    assert result.feature_importance["noise"] == 0
+    chart = dict(experiment_figures(result))["Feature importance"]
+    assert "CV validation" in chart.layout.annotations[0].text
+
+
+def test_tree_grid_uses_inner_cv_and_keeps_fitted_pipeline(monkeypatch):
+    df = pd.DataFrame({"x": [0, 1] * 30, "target": [0, 1] * 30})
+    plan = TaskPlan(task="classification", target="target", models=["decision_tree"])
+    original = experiment.cross_validate
+    searches = []
+
+    def record_cv(estimator, inputs, target, **kwargs):
+        if isinstance(estimator, experiment.GridSearchCV):
+            searches.append(estimator)
+            assert estimator.cv.n_splits == 3
+            assert estimator.estimator.named_steps["preprocessor"] is not None
+        return original(estimator, inputs, target, **kwargs)
+
+    monkeypatch.setattr(experiment, "cross_validate", record_cv)
+    result = run_experiment(df, plan, tune_decision_tree=True)
+    params = result.run_metadata.model_params["decision_tree"]
+    assert len(searches) == 1
+    assert len(params["search_grid"]) == 2
+    assert result.selected_model == "decision_tree"
+    assert result.baseline is not None
+    assert result.fitted_pipeline.predict(pd.DataFrame({"x": [0, 1]})).tolist() == [0, 1]
+    assert all(
+        result.fitted_pipeline.get_params()[key] == value
+        for key, value in params["best_params"].items()
+    )
+
+
+def test_nested_tree_search_rejects_insufficient_inner_training_rows():
+    df = pd.DataFrame({"x": range(8), "target": [0, 1] * 4})
+    plan = TaskPlan(task="classification", target="target", cv_folds=2)
+    with pytest.raises(DoomValidationError, match="too few rows for an inner"):
+        run_experiment(df, plan, tune_decision_tree=True)
+
+
+def test_holdout_values_do_not_change_date_feature_selection():
+    df = pd.DataFrame({"x": range(16), "event": ["2024-01-01", "2024-02-01"] * 8, "y": [0, 1] * 8})
+    plan = TaskPlan(task="classification", target="y", features=["x", "event"])
+    _, holdout = train_test_split(
+        df.index, stratify=df["y"], test_size=plan.test_size, random_state=plan.random_state
+    )
+    original = run_experiment(df, plan)
+    df.loc[holdout[0], "event"] = "unknown date"
+    changed = run_experiment(df, plan)
+
+    assert original.feature_names == changed.feature_names == ["x"]
+    assert original.leaderboard == changed.leaderboard
+    assert original.holdout_metrics == changed.holdout_metrics
+    assert len(changed.fitted_pipeline.predict(df[["x"]])) == len(df)
+
+
+def test_hierarchical_clustering_and_dendrogram_exclude_target_and_ids():
+    df = pd.DataFrame(
+        {
+            "id": range(1, 7),
+            "x": [1, 2, 3, 10, 11, 12],
+            "y": [1, 3, 2, 11, 10, 12],
+            "target": [0, 1, 0, 1, 0, 1],
+        }
+    )
+    result = run_hierarchical_clustering(
+        df, TaskPlan(task="unsupervised", target="target", k_range=(2, 3)), k=2
+    )
+    assert result.features_used == ["x", "y"]
+    assert result.row_positions == list(range(6))
+    assert result.labels == [0, 0, 0, 1, 1, 1]
+    assert len(result.merges) == 5 and result.merges[-1][3] == 6
+    figure = hierarchy_figure(result)
+    assert set(figure.layout.xaxis.ticktext) == set("123456")
+    assert len(figure.data[0].x) == 25
+
+
+def test_hierarchical_clustering_limits_and_records_a_seeded_sample(wine_df, monkeypatch):
+    monkeypatch.setattr(clustering, "HIERARCHICAL_SAMPLE", 12)
+    plan = TaskPlan(task="unsupervised", target="class", random_state=7)
+    result = run_hierarchical_clustering(wine_df, plan, k=3)
+    repeat = run_hierarchical_clustering(wine_df, plan, k=3)
+    assert len(result.row_positions) == 12
+    assert result.row_positions == repeat.row_positions
+    assert result.merges == repeat.merges
+    assert "seeded sample" in " ".join(result.warnings)
+    with pytest.raises(DoomValidationError, match="out of range"):
+        run_hierarchical_clustering(wine_df, plan, k=9)
+
+
+def test_large_clustering_reports_invalid_silhouette_sample(monkeypatch):
+    monkeypatch.setattr(clustering, "SILHOUETTE_SAMPLE", 10)
+    rng = np.random.RandomState(42)
+    rare_index = rng.permutation(11)[-1]
+    values = np.zeros((11, 2))
+    values[rare_index] = [1, 2]
+    plan = TaskPlan(task="unsupervised", k_range=(2, 2))
+    with pytest.raises(DoomValidationError, match="No cluster count"):
+        run_clustering(pd.DataFrame(values, columns=["x", "y"]), plan)
 
 
 def test_multiclass_logistic_importance_is_not_zero(wine_df):

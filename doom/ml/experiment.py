@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import platform
 import re
+from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -11,6 +12,8 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.dummy import DummyClassifier, DummyRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -22,7 +25,13 @@ from sklearn.metrics import (
     r2_score,
     recall_score,
 )
-from sklearn.model_selection import KFold, StratifiedKFold, cross_validate, train_test_split
+from sklearn.model_selection import (
+    GridSearchCV,
+    KFold,
+    StratifiedKFold,
+    cross_validate,
+    train_test_split,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.utils.multiclass import type_of_target
@@ -54,6 +63,8 @@ _REGRESSION_METRICS = {
     "rmse": lambda y, pred: float(np.sqrt(mean_squared_error(y, pred))),
     "r2": r2_score,
 }
+_TREE_GRID = {"model__max_depth": [3, None], "model__min_samples_leaf": [1, 3]}
+_PERMUTATION_REPEATS = 5
 
 
 def _validation(message: str, hint: str) -> DoomValidationError:
@@ -65,10 +76,8 @@ def _is_id_like(column: str) -> bool:
     return name in {"id", "identifier", "uuid"} or name.endswith("_id")
 
 
-def _is_date_column(series: pd.Series, name: str) -> bool:
-    """Dates are not model inputs. Text counts as dates when every value is an ISO date
-    (``2024-05-01``) or the name has "date" as a word (``order_date``, ``StartDate``; not
-    ``candidate``). Pandas 3 stores text as ``str``, not ``object``, so both are checked."""
+def _is_declared_date_column(series: pd.Series, name: str) -> bool:
+    """Recognize dates from dtype or column name without inspecting their values."""
     if pd.api.types.is_datetime64_any_dtype(series):
         return True
     if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
@@ -76,7 +85,12 @@ def _is_date_column(series: pd.Series, name: str) -> bool:
     if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
         return False
     words = re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1_\2", name).lower())
-    return "date" in words or is_iso_date_text(series)
+    return "date" in words
+
+
+def _categorical_columns(frame: pd.DataFrame, columns: list[str]) -> list[str]:
+    """Keep text inputs whose fitted rows do not identify them as dates."""
+    return [name for name in columns if not is_iso_date_text(frame[name])]
 
 
 def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[str], list[str]]:
@@ -105,7 +119,7 @@ def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[
         if pd.api.types.is_numeric_dtype(df[column]) and not pd.api.types.is_bool_dtype(df[column])
     ]
     categorical = [column for column in features if column not in numeric]
-    datetime = [column for column in features if _is_date_column(df[column], column)]
+    datetime = [column for column in features if _is_declared_date_column(df[column], column)]
     categorical = [column for column in categorical if column not in datetime]
     usable = [column for column in features if column not in datetime]
     return usable, numeric, categorical
@@ -113,21 +127,27 @@ def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[
 
 def _classification_candidate(
     name: str, random_state: int
-) -> LogisticRegression | DecisionTreeClassifier:
+) -> LogisticRegression | DecisionTreeClassifier | RandomForestClassifier:
     if name == "logistic_regression":
         return LogisticRegression(max_iter=1000, random_state=random_state)
     if name == "decision_tree":
         return DecisionTreeClassifier(random_state=random_state)
+    if name == "random_forest":
+        return RandomForestClassifier(random_state=random_state)
     raise _validation(
         f"Unknown classification model: {name}.", "Use the models listed in TaskPlan."
     )
 
 
-def _regression_candidate(name: str, random_state: int) -> LinearRegression | DecisionTreeRegressor:
+def _regression_candidate(
+    name: str, random_state: int
+) -> LinearRegression | DecisionTreeRegressor | RandomForestRegressor:
     if name == "linear_regression":
         return LinearRegression()
     if name == "decision_tree":
         return DecisionTreeRegressor(random_state=random_state)
+    if name == "random_forest":
+        return RandomForestRegressor(random_state=random_state)
     raise _validation(f"Unknown regression model: {name}.", "Use the models listed in TaskPlan.")
 
 
@@ -180,7 +200,7 @@ def _holdout_diagnostics(
 
 def _score_model(
     name: str,
-    pipeline: Pipeline,
+    pipeline: Pipeline | GridSearchCV,
     X_train: pd.DataFrame,
     y_train: pd.Series,
     cv_splits: list[tuple[np.ndarray, np.ndarray]],
@@ -212,8 +232,57 @@ def _score_model(
     )
 
 
-def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
-    """Run a reproducible supervised experiment with a dummy baseline."""
+def _tree_search_splitter(
+    y_train: pd.Series, outer_splits: list[tuple[np.ndarray, np.ndarray]], plan: TaskPlan
+) -> KFold | StratifiedKFold:
+    if plan.task == "classification":
+        size = min(int(y_train.iloc[train].value_counts().min()) for train, _ in outer_splits)
+        splitter = StratifiedKFold
+    else:
+        size = min(len(train) for train, _ in outer_splits)
+        if plan.metric == "r2":
+            size //= 2
+        splitter = KFold
+    if size < 2:
+        raise _validation(
+            "The outer folds leave too few rows for an inner tree search.",
+            "Use more training rows or run without tree tuning.",
+        )
+    return splitter(n_splits=min(3, size), shuffle=True, random_state=plan.random_state)
+
+
+def _permutation_scores(
+    estimator: Pipeline | GridSearchCV,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    cv_splits: list[tuple[np.ndarray, np.ndarray]],
+    scorer: str,
+    random_state: int,
+) -> dict[str, float]:
+    fold_importances = []
+    for train, valid in cv_splits:
+        pipeline = clone(estimator).fit(X_train.iloc[train], y_train.iloc[train])
+        scores = permutation_importance(
+            pipeline,
+            X_train.iloc[valid],
+            y_train.iloc[valid],
+            scoring=scorer,
+            n_repeats=_PERMUTATION_REPEATS,
+            random_state=random_state,
+        )
+        fold_importances.append(scores.importances_mean)
+    return dict(zip(X_train.columns, np.mean(fold_importances, axis=0).tolist(), strict=True))
+
+
+def run_experiment(
+    df: pd.DataFrame,
+    plan: TaskPlan,
+    *,
+    include_random_forest: bool = False,
+    use_permutation_importance: bool = False,
+    tune_decision_tree: bool = False,
+) -> ExperimentResult:
+    """Run a supervised experiment with a Dummy and optional ML API extensions."""
     if not isinstance(df, pd.DataFrame):
         raise _validation(
             "The experiment input must be a pandas DataFrame.",
@@ -322,7 +391,11 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
             "Reduce test_size or add enough observations for each target class.",
         ) from exc
 
-    if not X_train.notna().any().any():
+    usable_categories = _categorical_columns(X_train, categorical_features)
+    used_features = [
+        name for name in features if name in numeric_features or name in usable_categories
+    ]
+    if not used_features or not X_train[used_features].notna().any().any():
         raise _validation(
             "All selected features are missing in the training data.",
             "Select features with observed training values.",
@@ -384,6 +457,24 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
     schema = FeatureSchema(numeric=numeric_features, categorical=categorical_features)
     settings = PreprocessSettings(categorical_impute="most_frequent")
     preprocessor = build_preprocessor(schema, settings)
+    preprocessor.set_params(
+        transformers=[
+            (name, steps, partial(_categorical_columns, columns=columns))
+            if name == "categorical"
+            else (name, steps, columns)
+            for name, steps, columns in preprocessor.transformers
+        ]
+    )
+    model_names = list(plan.models)
+    if include_random_forest:
+        model_names.append("random_forest")
+    inner_cv = None
+    if tune_decision_tree:
+        if "decision_tree" not in model_names:
+            raise _validation(
+                "Tree tuning needs a Decision Tree candidate.", "Include decision_tree in the plan."
+            )
+        inner_cv = _tree_search_splitter(y_train, cv_splits, plan)
     baseline_name = BASELINES[plan.task]
     baseline = Pipeline([("preprocessor", preprocessor), ("model", baseline_estimator)])
     leaderboard = [
@@ -392,14 +483,24 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
         )
     ]
 
-    candidates: dict[str, Pipeline] = {}
-    for name in plan.models:
+    candidates: dict[str, Pipeline | GridSearchCV] = {}
+    model_params = {baseline_name: baseline_estimator.get_params()}
+    for name in model_names:
         estimator = (
             _classification_candidate(name, plan.random_state)
             if plan.task == "classification"
             else _regression_candidate(name, plan.random_state)
         )
-        pipeline = Pipeline([("preprocessor", preprocessor), ("model", estimator)])
+        pipeline: Pipeline | GridSearchCV = Pipeline(
+            [("preprocessor", preprocessor), ("model", estimator)]
+        )
+        model_params[name] = estimator.get_params()
+        if name == "decision_tree" and inner_cv is not None:
+            pipeline = GridSearchCV(
+                pipeline, _TREE_GRID, cv=inner_cv, scoring=scorer, error_score="raise"
+            )
+            model_params[name]["search_grid"] = _TREE_GRID
+            model_params[name]["inner_cv_folds"] = inner_cv.n_splits
         leaderboard.append(
             _score_model(name, pipeline, X_train, y_train, cv_splits, scorer, metric)
         )
@@ -408,11 +509,22 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
     reverse = metric not in LOWER_IS_BETTER
     leaderboard.sort(key=lambda item: item.cv_mean, reverse=reverse)
     selected_name = leaderboard[0].name
-    selected_estimator = candidates.get(selected_name, baseline)
+    selected_candidate = candidates.get(selected_name, baseline)
 
-    selected_estimator = clone(selected_estimator)
     try:
-        selected_estimator.fit(X_train, y_train)
+        importance_scores = (
+            _permutation_scores(
+                selected_candidate, X_train, y_train, cv_splits, scorer, plan.random_state
+            )
+            if use_permutation_importance
+            else None
+        )
+        fitted = clone(selected_candidate).fit(X_train, y_train)
+        if isinstance(fitted, GridSearchCV):
+            selected_estimator = fitted.best_estimator_
+            model_params[selected_name]["best_params"] = fitted.best_params_
+        else:
+            selected_estimator = fitted
         y_pred = selected_estimator.predict(X_test)
         y_baseline_pred = y_pred
         if selected_name != baseline_name:
@@ -424,7 +536,7 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
         ) from exc
 
     warnings = []
-    left_out = [column for column in plan.features or [] if column not in features]
+    left_out = [column for column in plan.features or [] if column not in used_features]
     if left_out:
         names = ", ".join(f"'{column}'" for column in left_out)
         warnings.append(
@@ -455,15 +567,22 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
 
     labels = sorted(y_train.unique().tolist()) if plan.task == "classification" else None
     feature_names, feature_ranges, feature_categories = _feature_metadata(
-        X_train,
+        X_train[used_features],
         numeric_features,
-        categorical_features,
+        usable_categories,
     )
 
     feature_importance: dict[str, float] | None = None
     importance_kind: str | None = None
     model = selected_estimator.named_steps["model"]
-    if hasattr(model, "coef_"):
+    if importance_scores is not None:
+        feature_importance = {name: importance_scores[name] for name in used_features}
+        importance_kind = "permutation"
+        model_params[selected_name]["permutation_importance"] = {
+            "partition": "training_cv_validation",
+            "repeats": _PERMUTATION_REPEATS,
+        }
+    elif hasattr(model, "coef_"):
         names = _output_feature_names(selected_estimator, features)
         feature_importance = dict(zip(names, _coefficient_importance(model.coef_), strict=True))
         importance_kind = "coefficient"
@@ -507,13 +626,10 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
             random_state=plan.random_state,
             test_size=plan.test_size,
             cv_folds=cv_folds,
-            model_params={
-                name: pipeline.named_steps["model"].get_params()
-                for name, pipeline in {baseline_name: baseline, **candidates}.items()
-            },
+            model_params=model_params,
             preprocessing={
                 "numeric_features": numeric_features,
-                "categorical_features": categorical_features,
+                "categorical_features": usable_categories,
                 "scaler": "standard",
                 "categorical_encoder": "one_hot",
                 "numeric_impute": settings.numeric_impute,

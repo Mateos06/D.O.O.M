@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import scipy
+from pydantic import BaseModel, ConfigDict
+from scipy.cluster.hierarchy import cut_tree, linkage
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
 
 from doom.contracts import (
     ClusteringResult,
+    DatasetProfile,
     DoomValidationError,
     FeatureSchema,
     PreprocessSettings,
@@ -25,10 +29,25 @@ from doom.ml.experiment import _package_versions
 #: limit, against about 1 s for 5,000 rows. On 30,000 rows in 3 clusters the sample was
 #: within 0.002 of the full score.
 SILHOUETTE_SAMPLE = 5_000
+HIERARCHICAL_SAMPLE = 2_000
 
 
-def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
-    """Evaluate an inclusive K-Means sweep and project the same rows with PCA."""
+class HierarchicalClusteringResult(BaseModel):
+    """Ward clustering output for the optional Python API."""
+
+    model_config = ConfigDict(extra="forbid")
+    k: int
+    labels: list[int]
+    row_positions: list[int]
+    merges: list[tuple[int, int, float, int]]
+    features_used: list[str]
+    warnings: list[str]
+    run_metadata: RunMetadata
+
+
+def _clustering_inputs(
+    df: pd.DataFrame, plan: TaskPlan
+) -> tuple[pd.DataFrame, DatasetProfile, list[str]]:
     if plan.task != "unsupervised":
         raise DoomValidationError("Clustering requires an unsupervised plan.", "Select clustering.")
     if not isinstance(df, pd.DataFrame) or df.empty:
@@ -40,12 +59,6 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
     if not 0 <= plan.random_state <= np.iinfo(np.uint32).max:
         raise DoomValidationError(
             "The random seed is out of range.", "Use a seed from 0 to 4294967295."
-        )
-    low, high = plan.k_range
-    if high >= len(df):
-        raise DoomValidationError(
-            "The maximum k must be smaller than the number of rows.",
-            "Reduce the upper k or supply more rows so silhouette can be evaluated.",
         )
     if plan.target is not None and plan.target not in df.columns:
         raise DoomValidationError("The target column does not exist.", "Check the excluded target.")
@@ -68,15 +81,28 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
     inputs = df[features]
     if np.isinf(inputs.to_numpy(dtype=float)).any():
         raise DoomValidationError("A clustering feature contains infinity.", "Use finite values.")
+    warnings = ["Excluded clustering columns: " + ", ".join(excluded) + "."] if excluded else []
+    return inputs, profile, warnings
+
+
+def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
+    """Evaluate an inclusive K-Means sweep and project the same rows with PCA."""
+    inputs, profile, warnings = _clustering_inputs(df, plan)
+    low, high = plan.k_range
+    if high >= len(df):
+        raise DoomValidationError(
+            "The maximum k must be smaller than the number of rows.",
+            "Reduce the upper k or supply more rows so silhouette can be evaluated.",
+        )
+    features = list(inputs.columns)
     settings = PreprocessSettings()
     scaled = build_preprocessor(FeatureSchema(numeric=features), settings).fit_transform(inputs)
     distinct = len(np.unique(scaled, axis=0))
-    warnings = []
-    if excluded:
-        warnings.append("Excluded clustering columns: " + ", ".join(excluded) + ".")
 
     sample_size = SILHOUETTE_SAMPLE if len(scaled) > SILHOUETTE_SAMPLE else None
+    sample = None
     if sample_size:
+        sample = np.random.RandomState(plan.random_state).permutation(len(scaled))[:sample_size]
         warnings.append(
             f"Silhouette scores use a random sample of {sample_size:,} of the {len(scaled):,} "
             "rows (the same rows for every k, seeded); K-Means itself uses all rows."
@@ -93,6 +119,9 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
         model = KMeans(n_clusters=k, n_init=10, random_state=plan.random_state).fit(scaled)
         if not 2 <= len(np.unique(model.labels_)) < len(df):
             warnings.append(f"Skipped k={k}: fitted labels do not support silhouette scoring.")
+            continue
+        if sample is not None and not 2 <= len(np.unique(model.labels_[sample])) < len(sample):
+            warnings.append(f"Skipped k={k}: the sampled labels do not support silhouette scoring.")
             continue
         score = float(
             silhouette_score(
@@ -140,5 +169,52 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
                 "pca_projection_dimensions": 2,
             },
             library_versions=_package_versions(),
+        ),
+    )
+
+
+def run_hierarchical_clustering(
+    df: pd.DataFrame, plan: TaskPlan, *, k: int
+) -> HierarchicalClusteringResult:
+    """Fit a Ward hierarchy and cut it at k within the plan's declared range."""
+    inputs, profile, warnings = _clustering_inputs(df, plan)
+    low, high = plan.k_range
+    if not isinstance(k, int) or not low <= k <= high or k >= len(inputs):
+        raise DoomValidationError(
+            "The hierarchical cluster count is out of range.",
+            "Choose a k in the plan's range and smaller than the number of rows.",
+        )
+
+    positions = np.arange(len(inputs))
+    if len(positions) > HIERARCHICAL_SAMPLE:
+        rng = np.random.default_rng(plan.random_state)
+        positions = np.sort(rng.choice(positions, size=HIERARCHICAL_SAMPLE, replace=False))
+        warnings.append(f"Ward clustering used a seeded sample of {len(positions):,} rows.")
+
+    features = list(inputs.columns)
+    settings = PreprocessSettings()
+    preprocessor = build_preprocessor(FeatureSchema(numeric=features), settings)
+    scaled = preprocessor.fit_transform(inputs.iloc[positions])
+    if k > len(np.unique(scaled, axis=0)):
+        raise DoomValidationError(
+            "Too few distinct rows for the requested hierarchical clusters.",
+            "Reduce k or choose features with more distinct observations.",
+        )
+    tree = linkage(scaled, method="ward")
+    return HierarchicalClusteringResult(
+        k=k,
+        labels=cut_tree(tree, n_clusters=[k]).ravel().tolist(),
+        row_positions=positions.tolist(),
+        merges=[
+            (int(left), int(right), float(distance), int(n)) for left, right, distance, n in tree
+        ],
+        features_used=features,
+        warnings=warnings,
+        run_metadata=RunMetadata(
+            dataset_hash=profile.dataset_hash,
+            random_state=plan.random_state,
+            model_params={"ward": {"k": k, "sample_rows": len(positions)}},
+            preprocessing={"impute": settings.numeric_impute, "scaler": "standard"},
+            library_versions={**_package_versions(), "scipy": scipy.__version__},
         ),
     )

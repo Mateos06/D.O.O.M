@@ -7,9 +7,11 @@ from html import escape
 from textwrap import wrap
 
 import plotly.graph_objects as go
+from scipy.cluster.hierarchy import dendrogram
 
 from doom.agent.explanations import importance_caveat, importance_label, metric_name, model_name
 from doom.contracts import LOWER_IS_BETTER, ClusteringResult, ExperimentResult
+from doom.ml.clustering import HierarchicalClusteringResult
 
 _MODEL_COLOR = "#2563a6"
 _BASELINE_COLOR = "#a45d12"
@@ -93,7 +95,12 @@ def experiment_figures(result: ExperimentResult) -> list[tuple[str, go.Figure]]:
 def _importance_figure(result: ExperimentResult) -> go.Figure:
     importance = result.feature_importance or {}
     highest = sorted(importance.items(), key=lambda item: abs(item[1]), reverse=True)[:10]
-    caveat = importance_caveat(result)
+    caveat = (
+        "Shuffling a raw input measures the average primary-score drop on training CV validation "
+        "folds."
+        if result.importance_kind == "permutation"
+        else importance_caveat(result)
+    )
     note = f"{caveat} Feature importance measures association, not causation.".strip()
     figure = go.Figure(
         go.Bar(
@@ -156,6 +163,32 @@ def clustering_figures(result: ClusteringResult) -> list[tuple[str, go.Figure]]:
         ("Silhouette by k", _cluster_sweep(result.silhouette_by_k, result.k, "Silhouette score")),
         ("Inertia by k", _cluster_sweep(result.inertia_by_k, result.k, "Inertia")),
     ]
+
+
+def hierarchy_figure(result: HierarchicalClusteringResult) -> go.Figure:
+    """Create a dendrogram from the fitted merge tree."""
+    tree = dendrogram(
+        result.merges, labels=[str(position + 1) for position in result.row_positions], no_plot=True
+    )
+    x: list[float | None] = []
+    y: list[float | None] = []
+    for branch_x, branch_y in zip(tree["icoord"], tree["dcoord"], strict=True):
+        x.extend([*branch_x, None])
+        y.extend([*branch_y, None])
+    figure = go.Figure(_scatter(len(x))(x=x, y=y, mode="lines", line_color=_MODEL_COLOR))
+    figure.update_layout(
+        template="plotly_white",
+        title="Ward dendrogram",
+        xaxis={
+            "title": "Input row",
+            "tickmode": "array",
+            "tickvals": [5 + 10 * i for i in range(len(tree["ivl"]))],
+            "ticktext": tree["ivl"],
+            "showticklabels": len(tree["ivl"]) <= 40,
+        },
+        yaxis_title="Ward merge distance",
+    )
+    return figure
 
 
 def _cluster_sweep(scores: dict[int, float], selected_k: int, metric: str) -> go.Figure:

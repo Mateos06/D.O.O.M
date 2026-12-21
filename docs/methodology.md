@@ -22,7 +22,7 @@ Classification macro metrics weight each class equally. MAE and RMSE are minimiz
 
 - Keep imputation, scaling, encoding, and model fitting inside the pipeline. Using holdout performance to choose a model or change the primary metric invalidates that holdout as a final estimate.
 - A random row split can put duplicate or related observations on both sides. The supervised engine warns when exact duplicates exceed 1%. Grouped or time-ordered datasets need an evaluation design that respects those relationships. The benchmarks report White Wine both as supplied and after exact de-duplication.
-- Coefficients describe effects in the transformed feature space. Numeric inputs are standardized, and encoded categories appear as separate columns. In multiclass models the current signed average can cancel class-specific coefficients. Tree impurity importance can favor variables with many possible splits. Both measures describe model behavior and support associative interpretation.
+- Coefficients describe effects in the transformed feature space. Numeric inputs are standardized, and encoded categories appear as separate columns. Multiclass importance averages absolute coefficients across classes to show the strength of each feature's coefficients. Tree impurity importance can favor variables with many possible splits. Both measures describe model behavior and support associative interpretation.
 - What-if predictions use the returned fitted pipeline. Numeric inputs outside the training range are extrapolations, and unseen categories are handled by the encoder's unknown-category policy. The simulator compares model predictions under different inputs. Those predictions describe association.
 
 ## Clustering space
@@ -34,3 +34,35 @@ Silhouette and inertia are calculated in the standardized feature space. Silhoue
 ## Reproducibility
 
 The benchmark notebook records the seed, dataset variant, model roster, fold counts, and library versions. The engine returns run metadata with each result. When preprocessing, datasets, or library versions change, rerun the notebook and update the corresponding report tables together.
+
+## Optional Python API features
+
+The default model roster and benchmark protocol remain the same. Enable the supervised options when calling `doom.ml.run_experiment` from Python.
+
+```python
+result = run_experiment(
+    df,
+    supervised_plan,
+    include_random_forest=True,
+    use_permutation_importance=True,
+    tune_decision_tree=True,
+)
+```
+
+- **Random Forest (S-01).** Adds a classifier or regressor for the current task. It uses the plan's seed and the same validation folds as the Dummy.
+- **Permutation importance (S-02).** Measures the mean drop in the primary score after shuffling each raw input across the selected model's training CV validation folds. The calculation refits the pipeline within each fold and repeats each shuffle five times with the plan's seed. Correlated inputs can substitute for one another, which can reduce their individual importance.
+- **Decision Tree grid search (S-04).** The plan must include a Decision Tree. The search considers depths of 3 and unlimited, and minimum leaf sizes of 1 and 3. Each outer comparison fold gets its own inner search with up to three folds. If the tuned tree wins, the search refits on the training partition before holdout scoring. Run metadata records the grid, inner fold count, and final winning settings when applicable.
+
+For **hierarchical clustering (S-03)**, supply an unsupervised plan and a cluster count from its declared range.
+
+```python
+from doom.ml import run_hierarchical_clustering
+from doom.visualization.model_charts import hierarchy_figure
+
+result = run_hierarchical_clustering(df, clustering_plan, k=3)
+figure = hierarchy_figure(result)
+```
+
+Ward linkage uses median-imputed and standardized numeric inputs. The dendrogram shows the merge distances, and the labels come from cutting the hierarchy at the requested k. Above 2,000 rows the engine fits to a seeded sample and returns the original row positions, so callers can match plotted leaves to the input.
+
+The Assistant and saved experiment JSON continue to use the existing shared plan. Record the optional Python arguments alongside the plan when reproducing an API run.
