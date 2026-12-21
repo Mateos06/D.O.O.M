@@ -6,10 +6,17 @@ from collections import defaultdict
 from html import escape
 from textwrap import wrap
 
+import numpy as np
 import plotly.graph_objects as go
-from scipy.cluster.hierarchy import dendrogram
+from scipy.cluster.hierarchy import leaves_list
 
-from doom.agent.explanations import importance_caveat, importance_label, metric_name, model_name
+from doom.agent.explanations import (
+    importance_caveat,
+    importance_label,
+    metric_name,
+    model_name,
+    ranked_importance,
+)
 from doom.contracts import LOWER_IS_BETTER, ClusteringResult, ExperimentResult
 from doom.ml.clustering import HierarchicalClusteringResult
 
@@ -93,14 +100,8 @@ def experiment_figures(result: ExperimentResult) -> list[tuple[str, go.Figure]]:
 
 
 def _importance_figure(result: ExperimentResult) -> go.Figure:
-    importance = result.feature_importance or {}
-    highest = sorted(importance.items(), key=lambda item: abs(item[1]), reverse=True)[:10]
-    caveat = (
-        "Shuffling a raw input measures the average primary-score drop on training CV validation "
-        "folds."
-        if result.importance_kind == "permutation"
-        else importance_caveat(result)
-    )
+    highest = ranked_importance(result)[:10]
+    caveat = importance_caveat(result)
     note = f"{caveat} Feature importance measures association, not causation.".strip()
     figure = go.Figure(
         go.Bar(
@@ -166,15 +167,26 @@ def clustering_figures(result: ClusteringResult) -> list[tuple[str, go.Figure]]:
 
 
 def hierarchy_figure(result: HierarchicalClusteringResult) -> go.Figure:
-    """Create a dendrogram from the fitted merge tree."""
-    tree = dendrogram(
-        result.merges, labels=[str(position + 1) for position in result.row_positions], no_plot=True
-    )
+    """Create a dendrogram from the fitted merge tree.
+
+    The branches are placed in a loop. SciPy's ``dendrogram`` recurses once per tree level
+    and fails with a RecursionError on deep trees, such as data with many equal rows.
+    """
+    order = leaves_list(np.asarray(result.merges, dtype=float)).tolist()
+    n_leaves = len(order)
+    # Leaves sit 10 apart starting at 5; every merge adds a node between its two children.
+    node_x = [0.0] * n_leaves
+    for place, leaf in enumerate(order):
+        node_x[leaf] = 5.0 + 10.0 * place
+    node_y = [0.0] * n_leaves
     x: list[float | None] = []
     y: list[float | None] = []
-    for branch_x, branch_y in zip(tree["icoord"], tree["dcoord"], strict=True):
-        x.extend([*branch_x, None])
-        y.extend([*branch_y, None])
+    for left, right, distance, _ in result.merges:
+        x.extend([node_x[left], node_x[left], node_x[right], node_x[right], None])
+        y.extend([node_y[left], distance, distance, node_y[right], None])
+        node_x.append((node_x[left] + node_x[right]) / 2)
+        node_y.append(distance)
+    labels = [str(result.row_positions[leaf] + 1) for leaf in order]
     figure = go.Figure(_scatter(len(x))(x=x, y=y, mode="lines", line_color=_MODEL_COLOR))
     figure.update_layout(
         template="plotly_white",
@@ -182,9 +194,9 @@ def hierarchy_figure(result: HierarchicalClusteringResult) -> go.Figure:
         xaxis={
             "title": "Input row",
             "tickmode": "array",
-            "tickvals": [5 + 10 * i for i in range(len(tree["ivl"]))],
-            "ticktext": tree["ivl"],
-            "showticklabels": len(tree["ivl"]) <= 40,
+            "tickvals": [5 + 10 * i for i in range(n_leaves)],
+            "ticktext": labels,
+            "showticklabels": n_leaves <= 40,
         },
         yaxis_title="Ward merge distance",
     )

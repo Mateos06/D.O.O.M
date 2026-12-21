@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.cluster.hierarchy import dendrogram
 from sklearn.datasets import load_wine
 from sklearn.model_selection import train_test_split
 from streamlit.testing.v1 import AppTest
@@ -642,7 +643,8 @@ def test_permutation_importance_scores_raw_features_on_cv_validation_rows(monkey
     assert result.feature_importance["signal"] > 0.2
     assert result.feature_importance["noise"] == 0
     chart = dict(experiment_figures(result))["Feature importance"]
-    assert "CV validation" in chart.layout.annotations[0].text
+    note = chart.layout.annotations[0].text.replace("<br>", " ").replace("- ", "-")
+    assert "cross-validation folds of the training data" in note
 
 
 def test_tree_grid_uses_inner_cv_and_keeps_fitted_pipeline(monkeypatch):
@@ -754,3 +756,71 @@ def test_multiclass_logistic_importance_is_not_zero(wine_df):
     assert importance and set(importance) == set(wine_df.columns) - {"class"}  # no prefixes
     assert max(abs(v) for v in importance.values()) > 0.1
     assert all(v >= 0 for v in importance.values())  # magnitudes for multiclass
+
+
+def test_prediction_run_warns_about_leaking_inputs_from_training_rows(monkeypatch):
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, 80)
+    df = pd.DataFrame({"x": rng.normal(size=80), "outcome": np.where(y == 1, "w", "l"), "y": y})
+    seen = []
+    original = experiment.leakage_warnings
+    monkeypatch.setattr(
+        experiment,
+        "leakage_warnings",
+        lambda X, target: seen.append(len(X)) or original(X, target),
+    )
+
+    result = run_experiment(df, TaskPlan(task="classification", target="y"))
+
+    assert [w for w in result.warnings if "leakage" in w and "'outcome'" in w]
+    assert not [w for w in result.warnings if "'x'" in w]
+    assert seen == [64]  # 80% of 80: the holdout isn't looked at
+
+
+@pytest.mark.parametrize("name", ["when", "start_date"])
+def test_inputs_that_are_all_dates_get_a_clear_message(name):
+    days = pd.date_range("2024-01-01", periods=40).strftime("%Y-%m-%d")
+    df = pd.DataFrame({name: days, "y": [0, 1] * 20})
+
+    with pytest.raises(DoomValidationError, match="holds dates"):
+        run_experiment(df, TaskPlan(task="classification", target="y", features=[name]))
+
+
+def test_dendrogram_matches_scipy(wine_df):
+    result = run_hierarchical_clustering(wine_df, TaskPlan(task="unsupervised"), k=3)
+    figure = hierarchy_figure(result)
+    expected = dendrogram(result.merges, no_plot=True)
+
+    def branches(xs, ys):
+        return sorted(zip(map(tuple, xs), map(tuple, ys), strict=True))
+
+    x, y = figure.data[0].x, figure.data[0].y
+    drawn = branches(
+        [np.round(x[i : i + 4], 6) for i in range(0, len(x), 5)],
+        [np.round(y[i : i + 4], 6) for i in range(0, len(y), 5)],
+    )
+    assert drawn == branches(np.round(expected["icoord"], 6), np.round(expected["dcoord"], 6))
+    assert list(figure.layout.xaxis.ticktext) == [
+        str(result.row_positions[leaf] + 1) for leaf in expected["leaves"]
+    ]
+
+
+def test_dendrogram_draws_a_very_deep_tree():
+    """1,500 equal rows chain into a tree deeper than Python's recursion limit."""
+    rng = np.random.default_rng(0)
+    values = np.vstack([np.zeros((1500, 2)), rng.normal(size=(100, 2))])
+    df = pd.DataFrame(values, columns=["a", "b"])
+    result = run_hierarchical_clustering(df, TaskPlan(task="unsupervised"), k=3)
+
+    figure = hierarchy_figure(result)
+
+    assert len(figure.data[0].x) == 5 * (len(df) - 1)
+
+
+def test_permutation_chart_puts_negative_scores_last():
+    result = make_experiment(
+        feature_importance={"noise": -0.3, "signal": 0.2, "weak": 0.01},
+        importance_kind="permutation",
+    )
+    chart = dict(experiment_figures(result))["Feature importance"]
+    assert list(chart.data[0].y) == ["signal", "weak", "noise"]
