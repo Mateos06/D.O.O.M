@@ -29,7 +29,7 @@ Classification macro metrics weight each class equally. MAE and RMSE are minimiz
 
 Clustering uses varying numeric features accepted by the shared dataset profile and excludes the target and identifier columns. The shared preprocessor median-imputes and standardizes these inputs across the dataset. K-Means runs with ten initializations for each k in the declared range. The seed comes from the plan. The engine chooses the valid k with the highest silhouette, breaking ties in favor of the smaller k, and records inertia for the elbow view.
 
-Silhouette and inertia are calculated in the standardized feature space. The two-dimensional PCA projection displays the same rows and preserves the variance explained by the displayed components. Cluster profiles summarize feature means in original units from the observed values assigned to each cluster. Clustering scores describe in-sample structure.
+Silhouette and inertia are calculated in the standardized feature space. Silhouette compares every pair of rows, so above 5,000 rows it is calculated on a random sample of 5,000 rows, seeded from the plan and the same for every k; K-Means and inertia still use all rows. The two-dimensional PCA projection displays the same rows and preserves the variance explained by the displayed components. Cluster profiles summarize feature means in original units from the observed values assigned to each cluster. Clustering scores describe in-sample structure.
 
 ## Reproducibility
 
