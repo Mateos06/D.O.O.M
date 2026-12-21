@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from typing import BinaryIO
 
 import pandas as pd
@@ -10,6 +11,10 @@ from doom.config import get_settings
 from doom.contracts import DatasetProfile, DoomValidationError
 from doom.data.profiler import profile_dataset
 from doom.data.validator import validate_column_names
+
+# Control bytes other than tab, LF and CR never appear in a text CSV. Searched with a
+# compiled pattern: a Python loop over the bytes takes seconds on a 50 MB upload.
+_CONTROL_BYTES = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def _detect_delimiter(text: str) -> str:
@@ -102,9 +107,7 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
         b"\x1f\x8b",
     )
 
-    if raw_data.startswith(binary_signatures) or any(
-        byte < 32 and byte not in (9, 10, 13) for byte in raw_data
-    ):
+    if raw_data.startswith(binary_signatures) or _CONTROL_BYTES.search(raw_data):
         raise DoomValidationError(
             "Binary file detected.",
             "Please upload a text CSV file.",
@@ -158,11 +161,13 @@ def load_csv(file: BinaryIO | bytes, *, max_bytes: int) -> pd.DataFrame:
             if not row:
                 continue
 
-            # Reject inconsistent row lengths
+            # Reject inconsistent row lengths, naming the first bad line of the file
             if len(row) != expected_columns:
                 raise DoomValidationError(
-                    "Inconsistent number of columns.",
-                    "Check the structure of the CSV.",
+                    f"Line {reader.line_num} has {len(row)} "
+                    f"{'value' if len(row) == 1 else 'values'}, but the header has "
+                    f"{expected_columns} columns.",
+                    "Check that line for a missing or extra separator, or an unclosed quote.",
                 )
 
             row_count += 1

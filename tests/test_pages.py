@@ -201,7 +201,7 @@ def _upload(content: bytes) -> AppTest:
         (b"", "empty"),
         (b"\x89PNG\r\n\x1a\n\x00\x00", "Binary file"),
         (b"a,b,c\n", "empty"),
-        (b"a,b\n1,2\n3\n", "Inconsistent number of columns"),
+        (b"a,b\n1,2\n3\n", "Line 3 has 1 value, but the header has 2 columns"),
         (b"a,a\n1,2\n", "Duplicate column names"),
     ],
 )
