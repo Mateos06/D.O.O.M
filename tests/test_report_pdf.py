@@ -98,6 +98,21 @@ def test_pdf_classification_has_the_html_numbers(wine_df, wine_profile):
     assert "Baseline" in bars.categoryAxis.categoryNames
 
 
+def test_pdf_cv_spread_uses_the_metrics_format():
+    """With accuracy as the metric, the leaderboard reads 96.0% and 2.0%, not 0.020."""
+    from doom.contracts import AnalysisResult
+
+    df = pd.DataFrame({"x": [1, 2], "class": [0, 1]})
+    analysis = AnalysisResult(
+        task="classification",
+        profile=make_profile(df),
+        plan=TaskPlan(task="classification", target="class", metric="accuracy", confirmed=True),
+        results=make_experiment().model_copy(update={"metric": "accuracy"}),
+    )
+    lines = _text(analysis).splitlines()
+    assert "2.0%" in lines and "4.0%" in lines and "0.020" not in lines
+
+
 def test_pdf_regression(wine_df, wine_profile):
     analysis = _analysis(wine_df, wine_profile, make_experiment("regression"), "regression")
     assert generate_report(analysis, "pdf").startswith(b"%PDF")

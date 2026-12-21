@@ -34,11 +34,6 @@ def show_unexpected_error() -> None:
     )
 
 
-def placeholder(owner: str, issues: str, what: str) -> None:
-    """Stub content for a page whose owner hasn't built it yet."""
-    st.info(f"{what}\n\nThis page is owned by **{owner}** ({issues}) and isn't built yet.")
-
-
 def need_dataset() -> bool:
     """Show a pointer to the Dataset page and return False if no dataset is loaded."""
     if st.session_state.get("profile") is None:

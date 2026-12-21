@@ -198,6 +198,122 @@ def test_allow_list_is_fixed():
     assert all(path.startswith(("doom.data:", "doom.ml:")) for path, _ in ENGINES.values())
 
 
+def _mixed_columns_frame() -> pd.DataFrame:
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    n = 60
+    return pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "z": rng.normal(size=n),
+            "const": 1,
+            "note": [f"free text {i}" for i in range(n)],
+            "when": pd.date_range("2020-01-01", periods=n).strftime("%Y-%m-%d"),
+            "class": rng.integers(0, 2, n),
+        }
+    )
+
+
+def test_engines_get_the_profiles_columns_when_features_is_none():
+    """features=None means the profile's usable columns (KB section 6), not every column.
+
+    The engines don't see the profile, so the orchestrator resolves the list: a constant
+    column, free text and date strings never reach a model. The analysis keeps the plan
+    as the user confirmed it.
+    """
+    from doom.data import profile_dataset
+
+    df = _mixed_columns_frame()
+    profile = profile_dataset(df)
+    seen = {}
+
+    def spy(data, plan):
+        seen[plan.task] = plan.features
+        raise DoomValidationError("stop", "")
+
+    for task, target in [("classification", "class"), ("unsupervised", None)]:
+        plan = TaskPlan(task=task, target=target, confirmed=True)
+        analysis = execute_plan(df, plan, profile, engines={task: spy})
+        assert analysis.plan == plan and analysis.plan.features is None
+    assert seen["classification"] == ["x", "z"]
+    assert seen["unsupervised"] == ["x", "z"]  # the label-like 'class' is left out too
+
+    real = execute_plan(
+        df, TaskPlan(task="classification", target="class", confirmed=True), profile
+    )
+    assert real.status != "error", real.error
+    assert real.results.feature_names == ["x", "z"]
+
+
+def test_explicit_features_and_statistics_plans_pass_through():
+    from doom.data import profile_dataset
+
+    df = _mixed_columns_frame()
+    profile = profile_dataset(df)
+    seen = []
+
+    def spy(data, plan):
+        seen.append(plan.features)
+        raise DoomValidationError("stop", "")
+
+    execute_plan(
+        df,
+        TaskPlan(task="regression", target="x", features=["note", "z"], confirmed=True),
+        profile,
+        engines={"regression": spy},
+    )
+    execute_plan(
+        df, TaskPlan(task="statistics", confirmed=True), profile, engines={"statistics": spy}
+    )
+    assert seen == [["note", "z"], None]
+
+
+def test_no_usable_input_column_is_a_clear_error():
+    from doom.data import profile_dataset
+
+    df = pd.DataFrame({"id": range(20), "note": [f"t{i}" for i in range(20)], "y": [0, 1] * 10})
+    analysis = execute_plan(
+        df, TaskPlan(task="classification", target="y", confirmed=True), profile_dataset(df)
+    )
+    assert analysis.status == "error" and "No column can be used as an input" in analysis.error
+
+
+def test_cluster_sizes_have_thousands_separators():
+    from doom.agent.explanations import _clustering
+
+    result = ClusteringResult(
+        k=2,
+        k_range=(2, 2),
+        silhouette_by_k={2: 0.5},
+        inertia_by_k={2: 1.0},
+        labels=[0] * 12_345 + [1] * 7,
+        pca_projection=[(0.0, 0.0)] * 12_352,
+        explained_variance=[0.6, 0.3],
+        cluster_profiles={},
+        features_used=["a", "b"],
+        run_metadata=RunMetadata(dataset_hash="h", random_state=42),
+    )
+    assert "Cluster sizes: cluster 0: 12,345, cluster 1: 7." in _clustering(result)
+
+
+def test_cv_spread_uses_the_metrics_format_everywhere():
+    """Accuracy reads "96.0% ± 2.0%" in the summary and the HTML, not "± 0.020"."""
+    from doom.contracts import AnalysisResult
+    from tests.conftest import make_profile
+
+    r = make_experiment().model_copy(update={"metric": "accuracy"})
+    analysis = AnalysisResult(
+        task="classification",
+        profile=make_profile(pd.DataFrame({"x": [1, 2], "class": [0, 1]})),
+        plan=TaskPlan(task="classification", target="class", metric="accuracy", confirmed=True),
+        results=r,
+    )
+    assert "Logistic Regression 96.0% ± 2.0%, Decision Tree 90.0% ± 4.0%" in explain(analysis)[1]
+    html = generate_report(analysis, figures=[]).decode("utf-8")
+    assert '<td class="num">96.0%</td><td class="num">2.0%</td>' in html
+
+
 # --- Simulator -----------------------------------------------------------------------------
 
 

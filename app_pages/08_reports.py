@@ -33,6 +33,7 @@ if analysis.status == "error":
     nav.link("assistant", "Go to Assistant")
     st.stop()
 
+# Each file and the LLM rewording are made once per analysis, not on every rerun.
 llm, _ = state.llm()
 paragraphs = explain(analysis)
 if llm is not None and st.toggle(
@@ -40,7 +41,7 @@ if llm is not None and st.toggle(
     help="The new wording is used only if every number is unchanged.",
 ):
     with st.spinner("Rewording…"):
-        paragraphs = polish(paragraphs, llm)
+        paragraphs = state.cached("polished", analysis, lambda: polish(paragraphs, llm))
 
 st.subheader("Summary")
 for para in paragraphs:
@@ -51,7 +52,15 @@ if analysis.limitations:
         st.write(f"- {item}")
 
 try:
-    report = generate_report(analysis, "html", explanations=paragraphs, data=state.get("df"))
+    with st.spinner("Preparing the reports…"):
+        report = state.cached(
+            "report_html",
+            analysis,
+            lambda: generate_report(
+                analysis, "html", explanations=paragraphs, data=state.get("df")
+            ),
+            tuple(paragraphs),
+        )
 except DoomValidationError as exc:
     show_error(exc)
 else:
@@ -64,7 +73,12 @@ else:
     )
 
 try:
-    pdf = generate_report(analysis, "pdf", explanations=paragraphs)
+    pdf = state.cached(
+        "report_pdf",
+        analysis,
+        lambda: generate_report(analysis, "pdf", explanations=paragraphs),
+        tuple(paragraphs),
+    )
 except DoomValidationError as exc:
     show_error(exc)
 else:
@@ -78,7 +92,7 @@ else:
 
 # --- Save the experiment (S-05) -----------------------------------------------------------
 try:
-    experiment = save_experiment(analysis)
+    experiment = state.cached("experiment_json", analysis, lambda: save_experiment(analysis))
 except DoomValidationError as exc:
     st.caption(f"Experiment can't be saved: {exc.message}")
 else:

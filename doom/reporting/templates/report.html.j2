@@ -92,7 +92,7 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-
     <tr><th>Model</th><th>Mean {{ experiment.metric|metric_name }}</th><th>Std</th></tr>
     {% for s in experiment.leaderboard %}
     <tr class="{{ 'base' if s.is_baseline }}{{ ' primary' if s.name == experiment.selected_model }}"><td>{{ s.name|model_name }}{% if s.name == experiment.selected_model %} ✓ selected{% endif %}</td>
-      <td class="num">{{ s.cv_mean|fmt(experiment.metric) }}</td><td class="num">{{ s.cv_std|fmt }}</td></tr>
+      <td class="num">{{ s.cv_mean|fmt(experiment.metric) }}</td><td class="num">{{ s.cv_std|fmt(experiment.metric) }}</td></tr>
     {% endfor %}
   </table></div>
 

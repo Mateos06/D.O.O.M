@@ -121,7 +121,7 @@ def _experiment(r: ExperimentResult) -> list[str]:
     ranked = [s for s in r.leaderboard if not s.is_baseline]
     if len(ranked) > 1:
         parts = ", ".join(
-            f"{model_name(s.name)} {fmt(s.cv_mean, m)} ± {fmt(s.cv_std)}" for s in ranked
+            f"{model_name(s.name)} {fmt(s.cv_mean, m)} ± {fmt(s.cv_std, m)}" for s in ranked
         )
         out.append(f"Cross-validation {metric_name(m)} on the training data: {parts}.")
     if r.feature_importance:
@@ -142,7 +142,7 @@ def _clustering(r: ClusteringResult) -> list[str]:
         + (f" ({sil:.3f})." if sil is not None else ".")
     ]
     sizes = {c: r.labels.count(c) for c in sorted(set(r.labels))}
-    out.append("Cluster sizes: " + ", ".join(f"cluster {c}: {n}" for c, n in sizes.items()) + ".")
+    out.append("Cluster sizes: " + ", ".join(f"cluster {c}: {n:,}" for c, n in sizes.items()) + ".")
     if sil is not None and sil < 0.25:
         out.append(
             "A silhouette below 0.25 means the groups overlap a lot; treat them as "

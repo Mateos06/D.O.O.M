@@ -182,6 +182,54 @@ def test_reports_page_statistics_report_has_eda_charts(monkeypatch, wine_df, win
     assert any(b"<h2>Correlation heatmap</h2>" in report for report in built)
 
 
+def test_reports_page_builds_each_file_and_rewording_once(monkeypatch, wine_df, wine_profile):
+    """Reruns (any click) reuse the report files and the LLM rewording of this analysis."""
+    from doom.agent import experiments
+    from doom.agent.orchestrator import execute_plan
+    from doom.reporting import generator
+    from ui import state as ui_state
+
+    calls = {"html": 0, "pdf": 0, "json": 0, "llm": 0}
+    real_report, real_save = generator.generate_report, experiments.save_experiment
+
+    def report_spy(analysis, fmt="html", **kwargs):
+        calls[fmt] += 1
+        return real_report(analysis, fmt, **kwargs)
+
+    def save_spy(analysis):
+        calls["json"] += 1
+        return real_save(analysis)
+
+    class FakeLLM:
+        name = "fake"
+
+        def complete_json(self, system, user, schema):
+            calls["llm"] += 1
+            return {"paragraphs": [f"{p} Put simply." for p in user.split("\n\n")]}
+
+    monkeypatch.setattr(generator, "generate_report", report_spy)
+    monkeypatch.setattr(experiments, "save_experiment", save_spy)
+    monkeypatch.setattr(ui_state, "llm", lambda: (FakeLLM(), None))
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    at = _app()
+    at.session_state["df"] = wine_df
+    at.session_state["profile"] = wine_profile
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = execute_plan(wine_df, plan, wine_profile)
+    at.run()
+    at.switch_page("app_pages/08_reports.py").run()
+    at.run()
+    assert calls == {"html": 1, "pdf": 1, "json": 1, "llm": 0}
+
+    at.toggle[0].set_value(True).run()  # reworded text: new files, one LLM call
+    at.run()
+    at.run()
+    assert not at.exception, at.exception
+    assert calls == {"html": 2, "pdf": 2, "json": 1, "llm": 1}
+    assert any("Put simply." in m.value for m in at.markdown)
+
+
 # --- A-09: bad inputs on each user action give a message and a hint, never a traceback ---
 
 
