@@ -15,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 
+from doom.agent.planner import proposed_features
 from doom.config import get_settings
 from doom.contracts import (
     SUPERVISED_TASKS,
@@ -156,6 +157,27 @@ def validate_plan(df: pd.DataFrame, plan: TaskPlan, profile: DatasetProfile) -> 
             )
 
 
+def engine_plan(plan: TaskPlan, profile: DatasetProfile) -> TaskPlan:
+    """The plan as an engine should run it: ``features=None`` resolved from the profile.
+
+    ``None`` means "the columns the system proposes" (KB section 6): the profile's usable
+    columns minus the target, and for clustering minus label-like columns too. Engines
+    don't see the profile, so without this they would decide on their own, and could use
+    a column the profile excluded (constant, free text, dates, identifiers).
+    Statistics plans keep ``None``: describing every column is the point there.
+    """
+    if plan.features is not None or plan.task == "statistics":
+        return plan
+    features = proposed_features(profile, plan.target, plan.task)
+    if not features:
+        raise DoomValidationError(
+            "No column can be used as an input: they are all identifiers, free text, "
+            "dates or constant.",
+            "Check the column types on the Dataset page, or pick input columns by hand.",
+        )
+    return plan.model_copy(update={"features": features})
+
+
 def execute_plan(
     df: pd.DataFrame,
     confirmed_plan: TaskPlan,
@@ -171,7 +193,8 @@ def execute_plan(
     try:
         validate_plan(df, plan, profile)
         engine = engines[plan.task] if engines is not None else resolve_engine(plan.task)
-        result = engine(df, plan)
+        # The analysis keeps the plan as confirmed; the engine gets explicit columns.
+        result = engine(df, engine_plan(plan, profile))
     except DoomValidationError as exc:
         return AnalysisResult(**base, status="error", error=exc.message, error_hint=exc.hint)
     except Exception:  # an engine bug must not crash the app

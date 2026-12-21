@@ -396,7 +396,7 @@ def _experiment_sections(b: _Builder, context: dict[str, Any], experiment: Any) 
             bold.append(i)
         if s.is_baseline:
             muted.append(i)
-        rows.append([label, fmt(s.cv_mean, experiment.metric), fmt(s.cv_std)])
+        rows.append([label, fmt(s.cv_mean, experiment.metric), fmt(s.cv_std, experiment.metric)])
     b.table(rows, bold_rows=tuple(bold), muted_rows=tuple(muted))
     b.gap()
     b.bar_chart(

@@ -33,7 +33,7 @@ Once loaded, the page shows the number of rows, columns and duplicate rows, and 
 | Data preview | The first 50 rows |
 | Column profile | Each column's type, missing values and number of distinct values |
 | Feature groups | How each column was classified: numeric, categorical, boolean, date, ID-like, text or left out |
-| Data quality | Warnings such as duplicate rows and constant, ID-like or high-cardinality columns |
+| Data quality | Warnings such as duplicate rows and constant, ID-like (including row numbers saved with the file) or high-cardinality columns |
 
 Read the warnings; they often explain a result later. To switch files, use **Replace
 dataset** at the top of the page. Loading a different file clears the plan and every

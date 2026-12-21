@@ -101,7 +101,8 @@ _TRIGGERS = ("predict", "forecast", "estimat", "classif", "determin", "regress",
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+    # Letters and digits of any alphabet ("çmimi", "цена"), split on "_" and punctuation.
+    return re.findall(r"[^\W_]+", text.lower())
 
 
 def _hits(words: list[str], stems: tuple[str, ...]) -> int:
@@ -204,7 +205,9 @@ def target_kind(profile: DatasetProfile, target: str, hint: str | None = None) -
 
 
 # Whole words in a column name that mark it as a label rather than a measurement.
-_LABEL_WORDS = frozenset({"target", "label", "labels", "class", "y", "outcome", "cluster"})
+_LABEL_WORDS = frozenset(
+    {"target", "targets", "label", "labels", "class", "classes", "y", "outcome", "cluster"}
+)
 
 
 def label_like_columns(profile: DatasetProfile) -> list[str]:
@@ -219,9 +222,9 @@ def label_like_columns(profile: DatasetProfile) -> list[str]:
 
 def suggest_targets(profile: DatasetProfile, limit: int = 3) -> list[str]:
     """Plausible target columns when the question names none (for the user to pick)."""
-    fs = profile.feature_schema
-    usable = [c for c in profile.columns if c in fs.usable_features()]
-    named = [c for c in usable if _hits(_words(c), ("target", "label", "class", "y", "outcome"))]
+    usable = [c for c in profile.columns if c in profile.feature_schema.usable_features()]
+    # Whole words only: "year" and "yield" are not labels just because they start with "y".
+    named = label_like_columns(profile)
     rest = [c for c in reversed(usable) if c not in named]  # last column is a common convention
     return (named + rest)[:limit]
 

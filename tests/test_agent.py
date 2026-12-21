@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from doom.agent import experiments, intent
@@ -470,3 +471,48 @@ def test_metric_with_article(metric, text):
     from doom.agent.explanations import metric_with_article
 
     assert metric_with_article(metric) == text
+
+
+def test_suggested_targets_match_label_words_whole():
+    """'year' and 'yield_kg' start with "y" but aren't labels; 'classes' and 'y' are."""
+    from doom.agent.intent import suggest_targets
+    from doom.data import profile_dataset
+
+    crops = pd.DataFrame(
+        {
+            "year": range(2000, 2030),
+            "yield_kg": [1.5 * i for i in range(30)],
+            "rainfall": [float(i % 7) for i in range(30)],
+            "price": [2.0 * i for i in range(30)],
+        }
+    )
+    assert suggest_targets(profile_dataset(crops)) == ["price", "rainfall", "yield_kg"]
+    labelled = pd.DataFrame(
+        {"x": range(30), "classes": [i % 3 for i in range(30)], "y": [0, 1] * 15}
+    )
+    assert suggest_targets(profile_dataset(labelled))[:2] == ["classes", "y"]
+
+
+@pytest.mark.parametrize(
+    ("question", "target"),
+    [
+        ("Predict the цена", "цена"),
+        ("Predict вес from the other columns", "вес"),
+        ("Predict të_ardhurat", "të_ardhurat"),
+        ("Estimate the çmimi", "çmimi"),
+    ],
+)
+def test_questions_find_columns_named_in_any_alphabet(question, target):
+    from doom.data import profile_dataset
+
+    df = pd.DataFrame(
+        {
+            "цена": [float(i) for i in range(40)],
+            "вес": [i * 1.5 for i in range(40)],
+            "të_ardhurat": [i * 2.5 for i in range(40)],
+            "çmimi": [i * 0.5 for i in range(40)],
+            "qyteti": ["a", "b"] * 20,
+        }
+    )
+    proposal = interpret_question(question, profile_dataset(df))
+    assert proposal.plan is not None and proposal.plan.target == target

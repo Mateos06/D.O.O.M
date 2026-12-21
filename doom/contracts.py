@@ -1,7 +1,7 @@
 """Shared contracts between the three D.O.O.M. engines.
 
-STATUS: DRAFT for team approval (issue X-01). Changing this file needs agreement
-from all three members (see AGENTS.md).
+STATUS: agreed by all three members on 19 December 2026 (issue X-01). Any change to
+this file needs agreement from all three again (see AGENTS.md).
 
 Function signatures each part implements against these models:
 
@@ -19,7 +19,7 @@ Function signatures each part implements against these models:
     doom.agent.planner.interpret_question(question, profile, llm=None) -> PlanProposal
     doom.agent.orchestrator.execute_plan(df, confirmed_plan, profile) -> AnalysisResult
     doom.decision.simulator.simulate(fitted_pipeline, base_row, changes, ...) -> PredictionResult
-    doom.reporting.generator.generate_report(analysis, fmt="html") -> bytes
+    doom.reporting.generator.generate_report(analysis, fmt="html", ...) -> bytes
 
 Nothing in ``doom/`` imports Streamlit.
 """

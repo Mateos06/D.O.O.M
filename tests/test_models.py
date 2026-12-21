@@ -302,6 +302,100 @@ def test_clustering_excludes_ids_and_profiles_original_units():
     assert any("Skipped k=3" in warning for warning in result.warnings)
 
 
+@pytest.mark.parametrize("text_dtype", ["str", object])
+def test_date_text_inputs_are_left_out_with_a_warning(text_dtype):
+    """Date strings are not model inputs, whether pandas stores text as ``str`` (pandas 3)
+    or ``object``. A column counts as dates by its values (ISO dates) or by having "date"
+    as a word in its name; "candidate" contains "date" but is a category."""
+    rng = np.random.default_rng(0)
+    n = 40
+    df = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "order_date": pd.date_range("2024-01-01", periods=n).strftime("%Y-%m-%d"),
+            "StartDate": ["soon"] * n,
+            "shipped": pd.date_range("2024-02-01", periods=n).strftime("%Y-%m-%d"),
+            "candidate": ["a", "b"] * (n // 2),
+            "y": [0, 1] * (n // 2),
+        }
+    )
+    text = ["order_date", "StartDate", "shipped", "candidate"]
+    df[text] = df[text].astype(text_dtype)
+    plan = TaskPlan(
+        task="classification", target="y", features=["x", *text], models=["decision_tree"]
+    )
+
+    result = run_experiment(df, plan)
+
+    assert result.feature_names == ["x", "candidate"]
+    assert result.run_metadata.preprocessing["categorical_features"] == ["candidate"]
+    assert (
+        "Left out as dates: 'order_date', 'StartDate', 'shipped'. Dates are not used as model "
+        "inputs; add numbers derived from them (such as the year or month) as columns to use "
+        "them."
+    ) in result.warnings
+
+
+def test_an_all_missing_text_input_is_not_called_a_date():
+    df = pd.DataFrame(
+        {"x": [float(i) for i in range(40)], "note": pd.Series([None] * 40, dtype="str")}
+    )
+    df["y"] = [0, 1] * 20
+    plan = TaskPlan(task="classification", target="y", features=["x", "note"])
+    result = run_experiment(df, plan)
+    assert result.feature_names == ["x", "note"]
+    assert not any("Left out as dates" in w for w in result.warnings)
+
+
+def test_experiment_and_clustering_record_the_profiles_dataset_hash(wine_df):
+    """One fingerprint per dataset: reports used to show a 16-character experiment hash
+    next to the profile's SHA-256."""
+    from doom.data import profile_dataset
+
+    expected = profile_dataset(wine_df).dataset_hash
+    experiment_result = run_experiment(wine_df, TaskPlan(task="classification", target="class"))
+    clustering_result = run_clustering(
+        wine_df, TaskPlan(task="unsupervised", target="class", k_range=(3, 3))
+    )
+    assert len(expected) == 64
+    assert experiment_result.run_metadata.dataset_hash == expected
+    assert clustering_result.run_metadata.dataset_hash == expected
+
+
+def test_large_clustering_scores_silhouette_on_a_seeded_sample(monkeypatch):
+    """Silhouette compares every pair of rows; past the threshold it uses a sample.
+
+    The sample is seeded from the plan, so the same plan gives the same scores, and it is
+    the same rows for every k, so the scores stay comparable. K-Means uses all rows.
+    """
+    from sklearn.metrics import silhouette_score
+
+    from doom.ml import clustering
+
+    monkeypatch.setattr(clustering, "SILHOUETTE_SAMPLE", 50)
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame(
+        np.vstack([rng.normal(0, 1, (60, 2)), rng.normal(6, 1, (60, 2))]), columns=["a", "b"]
+    )
+    plan = TaskPlan(task="unsupervised", k_range=(2, 3), random_state=11)
+
+    result = run_clustering(df, plan)
+
+    assert result.k == 2 and len(result.labels) == 120
+    assert result.run_metadata.model_params["silhouette"] == {"sample_size": 50}
+    assert any("random sample of 50 of the 120 rows" in w for w in result.warnings)
+    scaled = (df - df.mean()) / df.std(ddof=0)
+    expected = silhouette_score(scaled, result.labels, sample_size=50, random_state=11)
+    assert result.silhouette_by_k[2] == pytest.approx(expected)
+    assert run_clustering(df, plan).silhouette_by_k == result.silhouette_by_k
+
+
+def test_small_clustering_scores_silhouette_on_every_row(wine_df):
+    result = run_clustering(wine_df, TaskPlan(task="unsupervised", target="class", k_range=(3, 3)))
+    assert result.run_metadata.model_params["silhouette"] == {"sample_size": None}
+    assert not any("random sample" in w for w in result.warnings)
+
+
 def test_clustering_rejects_k_at_or_above_row_count():
     df = pd.DataFrame({"x": [0, 1, 2], "y": [1, 2, 3]})
     plan = TaskPlan(task="unsupervised", k_range=(2, 3))
@@ -372,6 +466,25 @@ def test_clustering_figures_plot_projection_and_evaluated_k_values(wine_df):
         trace = figures[title].data[0]
         assert list(zip(trace.x, trace.y, strict=True)) == sorted(scores.items())
         assert trace.marker.size[list(trace.x).index(result.k)] == max(trace.marker.size)
+
+
+def test_large_scatter_plots_draw_with_webgl(wine_df, monkeypatch):
+    """Tens of thousands of SVG markers freeze a browser; past the threshold, use WebGL."""
+    from doom.visualization import model_charts
+
+    result = run_clustering(wine_df, TaskPlan(task="unsupervised", target="class"))
+    small = dict(clustering_figures(result))["PCA cluster projection"]
+    assert {trace.type for trace in small.data} == {"scatter"}
+
+    monkeypatch.setattr(model_charts, "WEBGL_POINTS", 100)
+    large = dict(clustering_figures(result))["PCA cluster projection"]
+    assert {trace.type for trace in large.data} == {"scattergl"}
+    assert sum(len(trace.x) for trace in large.data) == len(wine_df)
+    residuals = make_experiment(
+        task="regression",
+        chart_data={"residuals": {"predicted": [1.0] * 101, "residual": [0.0] * 101}},
+    )
+    assert dict(experiment_figures(residuals))["Holdout residuals"].data[0].type == "scattergl"
 
 
 def test_model_figures_can_be_registered_and_exported_to_an_offline_report(

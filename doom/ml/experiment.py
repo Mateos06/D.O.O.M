@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import platform
+import re
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -40,6 +40,7 @@ from doom.contracts import (
     TaskPlan,
 )
 from doom.data import build_preprocessor
+from doom.data.profiler import dataset_hash, is_iso_date_text
 
 _CLASSIFICATION_METRICS = {
     "macro_f1": lambda y, pred: f1_score(y, pred, average="macro", zero_division=0),
@@ -59,14 +60,23 @@ def _validation(message: str, hint: str) -> DoomValidationError:
     return DoomValidationError(message, hint)
 
 
-def _dataset_hash(df: pd.DataFrame) -> str:
-    digest = hashlib.sha256(pd.util.hash_pandas_object(df, index=True).values).hexdigest()
-    return digest[:16]
-
-
 def _is_id_like(column: str) -> bool:
     name = column.lower()
     return name in {"id", "identifier", "uuid"} or name.endswith("_id")
+
+
+def _is_date_column(series: pd.Series, name: str) -> bool:
+    """Dates are not model inputs. Text counts as dates when every value is an ISO date
+    (``2024-05-01``) or the name has "date" as a word (``order_date``, ``StartDate``; not
+    ``candidate``). Pandas 3 stores text as ``str``, not ``object``, so both are checked."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return True
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return False
+    if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+        return False
+    words = re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1_\2", name).lower())
+    return "date" in words or is_iso_date_text(series)
 
 
 def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[str], list[str]]:
@@ -95,13 +105,7 @@ def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[
         if pd.api.types.is_numeric_dtype(df[column]) and not pd.api.types.is_bool_dtype(df[column])
     ]
     categorical = [column for column in features if column not in numeric]
-    datetime = [
-        column
-        for column in features
-        if pd.api.types.is_datetime64_any_dtype(df[column])
-        or pd.api.types.is_object_dtype(df[column])
-        and "date" in column.lower()
-    ]
+    datetime = [column for column in features if _is_date_column(df[column], column)]
     categorical = [column for column in categorical if column not in datetime]
     usable = [column for column in features if column not in datetime]
     return usable, numeric, categorical
@@ -420,6 +424,13 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
         ) from exc
 
     warnings = []
+    left_out = [column for column in plan.features or [] if column not in features]
+    if left_out:
+        names = ", ".join(f"'{column}'" for column in left_out)
+        warnings.append(
+            f"Left out as dates: {names}. Dates are not used as model inputs; add numbers "
+            "derived from them (such as the year or month) as columns to use them."
+        )
     duplicate_share = float(df.duplicated().mean())
     if duplicate_share > 0.01:
         warnings.append(
@@ -492,7 +503,7 @@ def run_experiment(df: pd.DataFrame, plan: TaskPlan) -> ExperimentResult:
         fitted_pipeline=selected_estimator,
         warnings=warnings,
         run_metadata=RunMetadata(
-            dataset_hash=_dataset_hash(df),
+            dataset_hash=dataset_hash(df),
             random_state=plan.random_state,
             test_size=plan.test_size,
             cv_folds=cv_folds,

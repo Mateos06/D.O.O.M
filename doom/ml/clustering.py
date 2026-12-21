@@ -19,6 +19,13 @@ from doom.contracts import (
 from doom.data import build_preprocessor, profile_dataset
 from doom.ml.experiment import _package_versions
 
+#: Above this many rows, silhouette is scored on a seeded random sample of this size.
+#: The full score compares every pair of rows, so its cost grows with the square of the
+#: row count: about 20 s per k at 30,000 rows, many minutes per k at the 200,000-row
+#: limit, against about 1 s for 5,000 rows. On 30,000 rows in 3 clusters the sample was
+#: within 0.002 of the full score.
+SILHOUETTE_SAMPLE = 5_000
+
 
 def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
     """Evaluate an inclusive K-Means sweep and project the same rows with PCA."""
@@ -68,6 +75,13 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
     if excluded:
         warnings.append("Excluded clustering columns: " + ", ".join(excluded) + ".")
 
+    sample_size = SILHOUETTE_SAMPLE if len(scaled) > SILHOUETTE_SAMPLE else None
+    if sample_size:
+        warnings.append(
+            f"Silhouette scores use a random sample of {sample_size:,} of the {len(scaled):,} "
+            "rows (the same rows for every k, seeded); K-Means itself uses all rows."
+        )
+
     scores: dict[int, float] = {}
     inertia: dict[int, float] = {}
     best_k = low
@@ -80,7 +94,11 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
         if not 2 <= len(np.unique(model.labels_)) < len(df):
             warnings.append(f"Skipped k={k}: fitted labels do not support silhouette scoring.")
             continue
-        score = float(silhouette_score(scaled, model.labels_))
+        score = float(
+            silhouette_score(
+                scaled, model.labels_, sample_size=sample_size, random_state=plan.random_state
+            )
+        )
         if best_labels is None or score > scores[best_k]:
             best_k = k
             best_labels = model.labels_
@@ -112,7 +130,10 @@ def run_clustering(df: pd.DataFrame, plan: TaskPlan) -> ClusteringResult:
         run_metadata=RunMetadata(
             dataset_hash=profile.dataset_hash,
             random_state=plan.random_state,
-            model_params={"kmeans": {"n_init": 10, "random_state": plan.random_state}},
+            model_params={
+                "kmeans": {"n_init": 10, "random_state": plan.random_state},
+                "silhouette": {"sample_size": sample_size},
+            },
             preprocessing={
                 "impute": settings.numeric_impute,
                 "scaler": "standard",

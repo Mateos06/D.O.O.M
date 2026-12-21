@@ -13,6 +13,13 @@ from doom.contracts import LOWER_IS_BETTER, ClusteringResult, ExperimentResult
 
 _MODEL_COLOR = "#2563a6"
 _BASELINE_COLOR = "#a45d12"
+#: Scatter plots with more points than this draw with WebGL. SVG markers (go.Scatter)
+#: make the browser crawl with tens of thousands of points, in the app and the report.
+WEBGL_POINTS = 5_000
+
+
+def _scatter(n_points: int) -> type[go.Scatter] | type[go.Scattergl]:
+    return go.Scattergl if n_points > WEBGL_POINTS else go.Scatter
 
 
 def experiment_figures(result: ExperimentResult) -> list[tuple[str, go.Figure]]:
@@ -65,7 +72,7 @@ def experiment_figures(result: ExperimentResult) -> list[tuple[str, go.Figure]]:
 
     if result.task == "regression" and (residuals := result.chart_data.get("residuals")):
         residual_plot = go.Figure(
-            go.Scatter(
+            _scatter(len(residuals["predicted"]))(
                 x=residuals["predicted"],
                 y=residuals["residual"],
                 mode="markers",
@@ -124,12 +131,15 @@ def clustering_figures(result: ClusteringResult) -> list[tuple[str, go.Figure]]:
         points[label].append(point)
 
     projection = go.Figure()
+    trace = _scatter(len(result.labels))
     for label, coordinates in sorted(points.items()):
-        projection.add_scatter(
-            x=[x for x, _ in coordinates],
-            y=[y for _, y in coordinates],
-            mode="markers",
-            name=f"Cluster {label}",
+        projection.add_trace(
+            trace(
+                x=[x for x, _ in coordinates],
+                y=[y for _, y in coordinates],
+                mode="markers",
+                name=f"Cluster {label}",
+            )
         )
     axis_titles = [
         f"PC {index + 1} ({variance:.1%} explained)"

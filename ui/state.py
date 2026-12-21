@@ -6,6 +6,7 @@ earlier stage clears every later stage, so stale results are never shown.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
@@ -17,6 +18,7 @@ from doom.contracts import AnalysisResult, DatasetProfile, TaskPlan
 
 # Order matters: clearing a stage clears everything after it.
 STAGES = ("df", "profile", "proposal", "plan", "analysis", "figures", "sim_base")
+_CACHE = "derived_cache"
 
 
 def get(key: str, default: Any = None) -> Any:
@@ -26,6 +28,24 @@ def get(key: str, default: Any = None) -> Any:
 def clear_from(stage: str) -> None:
     for key in STAGES[STAGES.index(stage) :]:
         st.session_state.pop(key, None)
+    st.session_state.pop(_CACHE, None)  # everything in it was derived from these stages
+
+
+def cached[T](name: str, owner: Any, build: Callable[[], T], *inputs: Any) -> T:
+    """``build()``, computed once for this ``owner`` object (e.g. the current analysis).
+
+    A page reruns on every click; this keeps slow or costly work (report files, an LLM
+    call) from running again while ``owner`` and ``inputs`` stay the same. Identity, not
+    equality, is checked, and the owner is kept alive with the value, so a new object can
+    never pick up an old value. An exception is not cached.
+    """
+    store = st.session_state.setdefault(_CACHE, {})
+    hit = store.get(name)
+    if hit is not None and hit[0] is owner and hit[1] == inputs:
+        return hit[2]
+    value = build()
+    store[name] = (owner, inputs, value)
+    return value
 
 
 def set_dataset(df: pd.DataFrame, profile: DatasetProfile) -> None:

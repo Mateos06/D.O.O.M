@@ -79,6 +79,25 @@ def test_invalid_structure():
         load_csv(data, max_bytes=1024)
 
 
+def test_invalid_structure_names_the_line():
+    """The error says which line is wrong; quoted line breaks count as file lines."""
+    with pytest.raises(DoomValidationError, match="Line 3 has 3 values, but the header has 2"):
+        load_csv(b"a,b\n1,2\n3,4,5\n6,7", max_bytes=1024)
+    with pytest.raises(DoomValidationError, match="Line 6 has 1 value, but"):
+        load_csv(b'a,b\n1,2\n\n"x\ny",3\n4\n', max_bytes=1024)
+
+
+@pytest.mark.parametrize("byte", [b"\x00", b"\x07", b"\x0b", b"\x0c", b"\x1b", b"\x1f"])
+def test_control_bytes_anywhere_mean_binary(byte):
+    """A control byte (other than tab, LF, CR) anywhere in the file marks it as binary."""
+    with pytest.raises(DoomValidationError, match="Binary file"):
+        load_csv(b"a,b\n1,2\n" * 100 + byte + b"\n3,4", max_bytes=10_000)
+
+
+def test_tabs_and_crlf_are_text():
+    assert load_csv(b"a\tb\r\n1\t2\r\n", max_bytes=1024).shape == (1, 2)
+
+
 def test_wine_dataset(wine_df):
     """Load the UCI Wine dataset from a CSV."""
     data = wine_df.to_csv(index=False).encode("utf-8")
@@ -174,6 +193,54 @@ def test_feature_schema():
     assert schema.boolean == ["Active"]
     assert schema.datetime == ["Date"]
     assert schema.excluded == ["Constant", "Empty"]
+
+
+def test_row_counters_are_identifiers():
+    """A saved index or record number numbers the rows; it is no measurement.
+
+    Every whole number from 0 or 1 to the row count, once and in any order, or unique
+    whole numbers in a header-less "Unnamed: N" column, is treated as an identifier.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    n = 40
+    df = pd.DataFrame(
+        {
+            "Unnamed: 0": rng.permutation(np.arange(0, 3 * n, 3)),  # filtered, then saved
+            "customer_code": rng.permutation(n),  # 0 .. 39, shuffled
+            "record": range(1, n + 1),  # 1 .. 40
+            "year": range(2000, 2000 + n),  # consecutive but not from 0 or 1
+            "x": rng.normal(size=n),
+        }
+    )
+
+    profile = profile_dataset(df)
+
+    assert profile.feature_schema.id_like == ["Unnamed: 0", "customer_code", "record"]
+    assert profile.feature_schema.numeric == ["year", "x"]
+    assert (
+        "Column 'customer_code' looks like a row number: each whole number from 0 to 39 "
+        "appears once. It is treated as an identifier."
+    ) in profile.warnings
+    assert any(
+        "'Unnamed: 0' looks like a row index saved with the file" in w for w in profile.warnings
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        list(range(19)),  # too few rows to tell
+        [*range(39), 0],  # a repeated value
+        [*range(39), None],  # a missing value
+        [float(i) for i in range(40)],  # not whole-number data
+        [*range(39), 40],  # a gap
+    ],
+)
+def test_other_whole_number_columns_stay_numeric(values):
+    df = pd.DataFrame({"n": values, "x": [0.5 * i for i in range(len(values))]})
+    assert "n" in profile_dataset(df).feature_schema.numeric
 
 
 def test_high_cardinality():
