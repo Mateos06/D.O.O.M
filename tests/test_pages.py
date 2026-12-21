@@ -86,7 +86,7 @@ def test_simulator_and_report_with_trained_model(wine_df, wine_profile, wine_cla
     at.run()
     at.switch_page("app_pages/07_simulator.py").run()
     assert not at.exception, at.exception
-    at.number_input(key="sim_proline").set_value(2500.0).run()
+    at.number_input(key="sim_proline@0").set_value(2500.0).run()
     assert not at.exception, at.exception
     assert any("outside the training range" in w.value for w in at.warning)
 
@@ -351,7 +351,7 @@ def test_simulator_with_all_missing_feature_and_text_input():
     at.switch_page("app_pages/07_simulator.py").run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
-    at.text_input(key="sim_b").input("abc").run()
+    at.text_input(key="sim_b@0").input("abc").run()
     assert not at.exception, at.exception
     assert any("couldn't make a prediction" in e.value for e in at.error)
     assert any("number columns need numbers" in c.value for c in at.caption)
@@ -522,3 +522,63 @@ def test_each_draft_gets_fresh_form_widgets(wine_df, wine_profile):
     next(b for b in at.button if b.label == "Draft a plan").click().run()
     assert _plan_key(at, "task") != second
     assert at.selectbox(key=_plan_key(at, "task")).value == "statistics"
+
+
+def _run_shop(at: AppTest) -> None:
+    """A regression with a copy of the target among the inputs, run and stored."""
+    from doom.agent.orchestrator import execute_plan
+
+    plan = TaskPlan(task="regression", target="y", confirmed=True)
+    analysis = execute_plan(at.session_state["df"], plan, at.session_state["profile"])
+    assert analysis.status != "error", analysis.error
+    at.session_state["plan"] = plan
+    at.session_state["analysis"] = analysis
+
+
+def _shop_data():
+    import pandas as pd
+
+    return pd.DataFrame(
+        {
+            "x": [float(i % 13) for i in range(65)],
+            "member": [i % 3 > 0 for i in range(65)],
+            "y": [20_000.0 + 1_500 * (i % 13) for i in range(65)],
+        }
+    )
+
+
+def test_simulator_reset_gives_new_widgets_with_the_typical_values():
+    """A new widget key makes the browser drop the typed value; the same key would keep it."""
+    at = _with_data(_shop_data())
+    _run_shop(at)
+    at.switch_page("app_pages/07_simulator.py").run()
+    assert not at.exception, at.exception
+    assert not [c for c in at.caption if c.value.startswith("Changed:")]
+    assert [m.delta for m in at.metric] == ["", ""]  # nothing changed: no arrow
+
+    at.number_input(key="sim_x@0").set_value(12.0).run()
+    assert [c.value for c in at.caption if c.value.startswith("Changed:")] == ["Changed: x"]
+    assert at.metric[1].value == "38,000" and at.metric[1].delta == "+9,000"
+
+    next(b for b in at.button if b.label.startswith("Reset")).click().run()
+    assert at.number_input(key="sim_x@1").value == 6.0
+    assert not [c for c in at.caption if c.value.startswith("Changed:")]
+
+
+def test_assistant_shows_the_engine_warnings():
+    at = _with_data(_shop_data())
+    _run_shop(at)
+    at.switch_page("app_pages/06_assistant.py").run()
+    assert not at.exception, at.exception
+    assert any("Potential data leakage: 'x'" in w.value for w in at.warning)
+
+
+def test_assistant_links_statistics_to_the_data_analysis_page(wine_df, wine_profile):
+    from doom.agent.orchestrator import execute_plan
+
+    at = _with_data(wine_df)
+    plan = TaskPlan(task="statistics", confirmed=True)
+    at.session_state["analysis"] = execute_plan(wine_df, plan, at.session_state["profile"])
+    at.switch_page("app_pages/06_assistant.py").run()
+    assert not at.exception, at.exception
+    assert "Data analysis" in [link.proto.label for link in at.get("page_link")]

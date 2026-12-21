@@ -23,8 +23,10 @@ read your question, and you can always set up the analysis by hand.
 
 Open **Dataset** in the sidebar, choose a CSV file and click **Load dataset**. Files can
 be up to 50 MB, 200,000 rows and 300 columns. Commas, semicolons and tabs are detected
-automatically, as are UTF-8 and Latin-1 text. A file that can't be read (empty, binary,
-rows of different lengths, repeated column names) shows a message and a hint instead.
+automatically, as are UTF-8 and Windows (Western European) text. In files separated by
+semicolons or tabs, numbers written with a decimal comma (`12,50` or `1.234,5`) are read as
+numbers. A file that can't be read (empty, binary, rows of different lengths, repeated
+column names) shows a message and a hint instead.
 
 Once loaded, the page shows the number of rows, columns and duplicate rows, and four tabs:
 
@@ -52,8 +54,9 @@ statistical analysis**, then **Generate visualizations**. The tabs show:
 - **Data quality**: the warnings (duplicates, missing values, potential outliers) and a
   chart of missing values per column. Outliers are flagged, never removed.
 
-This run counts as a statistics analysis: it replaces any earlier result, and **Reports**
-can download it.
+This run is separate from the Assistant: it doesn't replace the Assistant's result, and
+**Reports** doesn't include it. For a statistics report, ask the Assistant to describe the
+data.
 
 **Preprocessing** shows how the data will be prepared for models: how missing numbers
 and categories are filled in, whether numbers are scaled, and which columns to use.
@@ -99,8 +102,15 @@ The plan form shows:
 | Primary metric | How models are ranked. It is fixed before the run, so it can't be picked to flatter the result |
 | Validation settings | Test-set share (default 20%), number of cross-validation folds (default 5), random seed (default 42), and for clustering the range of group counts to try (default 2–8) |
 
-Click **Confirm and run**. The result appears below the form with a short summary and its
-limitations.
+Click **Confirm and run**. The result appears below the form with a short summary, any
+warnings and its limitations. Two warnings deserve a second look:
+
+- **Potential data leakage**: an input column is nearly the same as the column to predict
+  (a copy, a near-perfect correlation or the same labels under other names). If it is
+  derived from the answer, or only known afterwards, remove it from **Input columns** and
+  run again; otherwise the scores are too good to be true.
+- **Rows with no value** for the column to predict: they are left out of training and
+  testing, and the warning says how many.
 
 ## 4. Read the results
 
