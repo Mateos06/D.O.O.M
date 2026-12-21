@@ -39,8 +39,9 @@ IMPORTANCE_CAVEAT = {
     "coefficient": "Coefficients compare features on a standardised scale; one-hot encoded "
     "categories split a feature's effect across several columns.",
     "impurity": "Tree-based importance tends to favour continuous and many-valued features.",
-    "permutation": "Permutation importance measures how much the test score drops when a "
-    "feature is shuffled.",
+    "permutation": "Permutation importance is the average drop in the primary score when a "
+    "feature is shuffled, measured on cross-validation folds of the training data. Around zero "
+    "or below means the model didn't rely on that feature.",
 }
 _MAGNITUDE_NOTE = (
     "With more than two classes, each value is the average size of the feature's "
@@ -75,6 +76,18 @@ def importance_caveat(r: ExperimentResult) -> str:
     if importance_is_magnitude(r):
         caveat = f"{caveat} {_MAGNITUDE_NOTE}"
     return caveat.strip()
+
+
+def ranked_importance(r: ExperimentResult) -> list[tuple[str, float]]:
+    """Features from most to least important.
+
+    Coefficients rank by size, whatever their sign. A permutation score below zero is
+    noise (shuffling the feature happened to help), so it ranks last, not by its size.
+    """
+    size = float if r.importance_kind == "permutation" else abs
+    return sorted(
+        (r.feature_importance or {}).items(), key=lambda item: size(item[1]), reverse=True
+    )
 
 
 def metric_name(m: str) -> str:
@@ -124,8 +137,16 @@ def _experiment(r: ExperimentResult) -> list[str]:
             f"{model_name(s.name)} {fmt(s.cv_mean, m)} ± {fmt(s.cv_std, m)}" for s in ranked
         )
         out.append(f"Cross-validation {metric_name(m)} on the training data: {parts}.")
-    if r.feature_importance:
-        top = sorted(r.feature_importance.items(), key=lambda kv: -abs(kv[1]))[:3]
+    # Only features that count: not a zero, nor a permutation score below zero.
+    used = [
+        (name, value)
+        for name, value in ranked_importance(r)
+        if (value > 0 if r.importance_kind == "permutation" else value != 0)
+    ]
+    if r.feature_importance and not used:
+        out.append("No single feature stands out: the model doesn't clearly rely on any of them.")
+    elif used:
+        top = used[:3]
         signed = r.importance_kind == "coefficient" and not importance_is_magnitude(r)
         names = ", ".join(f"{k} ({v:+.3f})" if signed else f"{k} ({v:.3f})" for k, v in top)
         caveat = importance_caveat(r)

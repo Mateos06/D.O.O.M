@@ -15,7 +15,14 @@ import pandas as pd
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from doom import __version__
-from doom.agent.explanations import explain, fmt, importance_label, metric_name, model_name
+from doom.agent.explanations import (
+    explain,
+    fmt,
+    importance_label,
+    metric_name,
+    model_name,
+    ranked_importance,
+)
 from doom.contracts import (
     LOWER_IS_BETTER,
     METRICS,
@@ -126,6 +133,15 @@ def _render_pdf(context: dict[str, Any]) -> bytes:
     return render_pdf(context)
 
 
+def _stat_names(statistics: StatisticsResult) -> list[str]:
+    """Every statistic any column has, in order.
+
+    A column can lack some (one value has no spread), so the first column isn't enough.
+    """
+    longest_first = sorted(statistics.summary.values(), key=len, reverse=True)
+    return list(dict.fromkeys(name for stats in longest_first for name in stats))
+
+
 def report_context(
     analysis: AnalysisResult, explanations: list[str] | None = None
 ) -> dict[str, Any]:
@@ -151,7 +167,7 @@ def report_context(
 
     importance = None
     if experiment and experiment.feature_importance:
-        importance = sorted(experiment.feature_importance.items(), key=lambda kv: -abs(kv[1]))[:10]
+        importance = ranked_importance(experiment)[:10]
 
     return {
         "a": analysis,
@@ -160,6 +176,7 @@ def report_context(
         "experiment": experiment,
         "clustering": clustering,
         "statistics": statistics,
+        "stat_names": _stat_names(statistics) if statistics else [],
         "metric_rows": metric_rows,
         "importance": importance,
         "importance_label": importance_label(experiment) if experiment else None,

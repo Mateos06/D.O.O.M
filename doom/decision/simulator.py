@@ -45,6 +45,8 @@ def _coerce(value: Any, like: Any, col: str, numeric: bool = False) -> Any:
     ``numeric`` marks a column the model was trained on as numbers, even when the base
     value is missing. A blank entry means "missing"; the pipeline imputes it.
     """
+    if isinstance(like, (bool, np.bool_)) and str(value) in ("True", "False"):
+        return str(value) == "True"  # a form offers the categories as text
     if isinstance(like, bool) or isinstance(value, bool):
         return value
     if isinstance(value, str) and not value.strip():

@@ -17,8 +17,9 @@ from doom.contracts import (
     StatisticsResult,
     TaskPlan,
 )
+from doom.data import profile_dataset
 from doom.decision.simulator import default_base_row, simulate
-from doom.reporting.generator import generate_report
+from doom.reporting.generator import generate_report, report_context
 from tests.conftest import make_experiment
 
 # --- Contracts -----------------------------------------------------------------------------
@@ -541,3 +542,85 @@ def test_report_for_error_and_unknown_format(wine_df, wine_profile):
     assert generate_report(analysis, "pdf").startswith(b"%PDF")  # S-06
     with pytest.raises(DoomValidationError, match="Unknown report format"):
         generate_report(analysis, "docx")
+
+
+# --- Second review -------------------------------------------------------------------------
+
+
+def test_permutation_summary_names_only_features_that_matter(wine_df, wine_profile):
+    def summary(importance):
+        result = make_experiment(feature_importance=importance, importance_kind="permutation")
+        plan = TaskPlan(task="classification", target="class", confirmed=True)
+        run = {"classification": lambda df, p: result}
+        return " ".join(explain(execute_plan(wine_df, plan, wine_profile, engines=run)))
+
+    text = summary({"hue": -0.30, "proline": 0.20, "ash": 0.0})
+    assert "relies on most are proline (0.200)." in text
+    assert "hue" not in text and "training data" in text
+
+    text = summary({"hue": -0.30, "ash": 0.0})
+    assert "No single feature stands out" in text and "relies on most" not in text
+
+
+def test_rows_without_a_target_are_left_out_and_reported():
+    df = pd.DataFrame({"x": [float(i % 17) for i in range(60)], "y": [2.0 * i for i in range(60)]})
+    df.loc[[3, 8, 40], "y"] = None
+    profile = profile_dataset(df)
+    plan = TaskPlan(task="regression", target="y", confirmed=True)
+
+    analysis = execute_plan(df, plan, profile)
+
+    assert analysis.status == "warning", analysis.error
+    result = analysis.results
+    assert result.warnings[0].startswith("3 rows have no value for 'y'")
+    assert len(result.chart_data["residuals"]["predicted"]) == 12  # 20% of 57 rows
+    # The report must show one dataset hash: the uploaded file's.
+    assert result.run_metadata.dataset_hash == profile.dataset_hash
+    assert result.run_metadata.preprocessing["rows_without_target_left_out"] == 3
+    assert result.fitted_pipeline is not None
+
+
+def test_complete_targets_reach_the_engine_unchanged(wine_df, wine_profile):
+    seen = []
+
+    def engine(df, plan):
+        seen.append(df)
+        return make_experiment()
+
+    plan = TaskPlan(task="classification", target="class", confirmed=True)
+    analysis = execute_plan(wine_df, plan, wine_profile, engines={"classification": engine})
+    assert seen[0] is wine_df and analysis.results.warnings == []
+
+
+def test_simulator_reads_true_false_text_as_booleans():
+    """The what-if form offers a true/false column's values as text."""
+
+    class Recorder:
+        def predict(self, X):
+            self.rows = X["member"].tolist()
+            return [0.0, 1.0]
+
+    model = Recorder()
+    kwargs = {"feature_categories": {"member": ["True", "False"]}}
+    same = simulate(model, {"member": True}, {"member": "True"}, **kwargs)
+    assert same.changed_features == [] and model.rows == [True, True]
+    changed = simulate(model, {"member": True}, {"member": "False"}, **kwargs)
+    assert changed.changed_features == ["member"] and model.rows == [True, False]
+    assert changed.out_of_range_features == []
+
+
+@pytest.mark.parametrize("fmt", ["html", "pdf"])
+def test_statistics_report_shows_every_statistic(fmt):
+    """The first column has one value, so it has no variance; the second one does."""
+    df = pd.DataFrame({"a": [1.0, None, None, None], "b": [1.0, 2.0, 3.0, 4.0]})
+    analysis = execute_plan(df, TaskPlan(task="statistics", confirmed=True), profile_dataset(df))
+    assert report_context(analysis)["stat_names"][:5] == [
+        "count",
+        "mean",
+        "median",
+        "variance",
+        "std",
+    ]
+    report = generate_report(analysis, fmt, figures=[])
+    if fmt == "html":
+        assert b"<th>variance</th><th>std</th>" in report
