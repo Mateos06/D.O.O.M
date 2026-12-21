@@ -22,7 +22,7 @@ flowchart LR
     E --> A
     K --> A
     A --> W[simulate<br/>what-if]
-    A --> R[generate_report<br/>HTML]
+    A --> R[generate_report<br/>HTML or PDF]
 ```
 
 1. **Load and profile.** The data engine reads the CSV (delimiter and encoding detection,
@@ -46,7 +46,7 @@ flowchart LR
 |---|---|---|---|
 | Contracts | `doom/contracts.py` | All three | Pydantic only |
 | Data engine | `doom/data/`, `doom/visualization/eda_charts.py` | Reina Qose | contracts |
-| Model engine | `doom/ml/`, `doom/visualization/model_charts.py` | Mateos Sharka | contracts, data (preprocessing) |
+| Model engine | `doom/ml/`, `doom/visualization/model_charts.py` | Mateos Sharka | contracts, data (preprocessing, leakage check), explanations (chart labels) |
 | Agent | `doom/agent/` (LLM layer, intent rules, planner, orchestrator, explanations, saved experiments) | Blevis Allushi | contracts, engines through the allow-list |
 | Decision | `doom/decision/simulator.py` | Blevis Allushi | contracts |
 | Reporting | `doom/reporting/` (HTML through Jinja2, PDF through ReportLab) | Blevis Allushi | contracts, explanations, chart modules |
@@ -81,7 +81,8 @@ Changing a contract needs all three team members to agree.
   code is ever run.
 - **No leakage.** Supervised runs split train and test first, fit all preprocessing
   inside a scikit-learn `Pipeline` within each CV fold, pick the model on training CV
-  only and touch the test set once. Clustering leaves out the target, ID-like and
+  only and touch the test set once. A run warns when an input seems to give the target
+  away. Clustering leaves out the target, ID-like and
   label-like columns. Details: [`methodology.md`](methodology.md).
 - **Always a baseline.** The model engine adds a Dummy model to every supervised run;
   the plan can't remove it.
