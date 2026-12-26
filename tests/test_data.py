@@ -865,3 +865,150 @@ def test_leakage_warnings_need_enough_rows_to_judge_labels():
     target = pd.Series(["a", "b", "a", "b"], name="y")
 
     assert leakage_warnings(pd.DataFrame({"x": ["p", "q", "p", "q"]}), target) == []
+
+
+@pytest.mark.parametrize(
+    "raw, columns, missing, means, categorical, excluded",
+    [
+        pytest.param(
+            b"Age,City\n20,Tirana\n,Shkodra\n40,\n",
+            ["Age", "City"],
+            {"Age": 1, "City": 1},
+            {"Age": 30.0},
+            ["City"],
+            [],
+            id="missing-values",
+        ),
+        pytest.param(
+            b"City,Color\nTirana,Red\nShkodra,Blue\nTirana,Green\n",
+            ["City", "Color"],
+            {"City": 0, "Color": 0},
+            {},
+            ["City", "Color"],
+            [],
+            id="categorical-only",
+        ),
+        pytest.param(
+            b"Temperature\n10\n20\n30\n",
+            ["Temperature"],
+            {"Temperature": 0},
+            {"Temperature": 20.0},
+            [],
+            [],
+            id="single-column",
+        ),
+        pytest.param(
+            b"Value,Status\n7,Fixed\n7,Fixed\n7,Fixed\n",
+            ["Value", "Status"],
+            {"Value": 0, "Status": 0},
+            {"Value": 7.0},
+            [],
+            ["Value", "Status"],
+            id="all-constant-columns",
+        ),
+        pytest.param(
+            "Moshë,Qytet\n20,Tiranë\n30,Shkodër\n40,Durrës\n".encode(),
+            ["Moshë", "Qytet"],
+            {"Moshë": 0, "Qytet": 0},
+            {"Moshë": 30.0},
+            ["Qytet"],
+            [],
+            id="unicode-headers",
+        ),
+        pytest.param(
+            "Ville,Coût\nCafé,10\nParis,20\nLyon,30\n".encode("latin-1"),
+            ["Ville", "Coût"],
+            {"Ville": 0, "Coût": 0},
+            {"Coût": 20.0},
+            ["Ville"],
+            [],
+            id="latin1-encoding",
+        ),
+    ],
+)
+def test_edge_case_data_pipeline(raw, columns, missing, means, categorical, excluded):
+    """Verify the complete data analysis pipeline on unusual CSV inputs."""
+    from doom.visualization.eda_charts import eda_figures
+
+    df = load_csv(raw, max_bytes=4096)
+    original = df.copy(deep=True)
+
+    assert df.shape == (3, len(columns))
+    assert list(df.columns) == columns
+
+    profile = profile_dataset(df)
+
+    assert profile.columns == columns
+    assert profile.missing == missing
+    assert profile.feature_schema.categorical == categorical
+    assert profile.feature_schema.excluded == excluded
+
+    validate_dataset(df)
+
+    result = run_statistics(
+        df,
+        TaskPlan(task="statistics"),
+    )
+
+    assert set(result.summary) == set(means)
+
+    for column, expected_mean in means.items():
+        assert result.summary[column]["mean"] == pytest.approx(expected_mean)
+
+        assert result.summary[column]["count"] == (profile.n_rows - missing[column])
+
+    if not means:
+        assert not result.correlations
+        assert any("No numeric columns" in w for w in result.warnings)
+
+    if excluded:
+        assert all(not values for values in result.correlations.values())
+
+    figures = dict(eda_figures(df, profile, result))
+
+    assert "Missing values" in figures
+
+    assert list(figures["Missing values"].data[0].x) == [missing[column] for column in columns]
+
+    for column in means:
+        assert f"Histogram: {column}" in figures
+        assert f"Box plot: {column}" in figures
+
+        histogram = figures[f"Histogram: {column}"]
+
+        assert sum(histogram.data[0].y) == (profile.n_rows - missing[column])
+
+    for figure in figures.values():
+        assert figure.to_json()
+
+    assert result.model_dump_json()
+
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_edge_case_header_only_csv():
+    """Reject a CSV containing headers but no observations."""
+    with pytest.raises(DoomValidationError) as error:
+        load_csv(b"Age,Salary\n", max_bytes=4096)
+
+    assert error.value.message
+    assert error.value.hint
+
+
+def test_edge_case_all_missing_csv():
+    """Reject an entirely missing dataset with a user-friendly error."""
+    df = load_csv(
+        b"Age,Salary\n,\n,\n",
+        max_bytes=4096,
+    )
+
+    profile = profile_dataset(df)
+
+    assert profile.feature_schema.excluded == ["Age", "Salary"]
+    assert profile.missing == {"Age": 2, "Salary": 2}
+
+    with pytest.raises(DoomValidationError) as error:
+        run_statistics(df, TaskPlan(task="statistics"))
+
+    assert "missing" in error.value.message.lower()
+    assert error.value.hint
