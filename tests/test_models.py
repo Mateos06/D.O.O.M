@@ -203,17 +203,40 @@ def test_boolean_feature_and_plan_seed():
     ]
 
 
+def test_unspecified_features_leave_out_what_the_profile_sets_aside():
+    n = 40
+    dates = pd.date_range("2024-01-01", periods=n).strftime("%Y-%m-%d")
+    df = pd.DataFrame(
+        {
+            "x": np.random.default_rng(0).normal(size=n),
+            "row": range(n),
+            "customer_id": range(100, 100 + n),
+            "const": [1] * n,
+            "empty": [np.nan] * n,
+            "note": [f"free text {i}" for i in range(n)],
+            "ordered_on": dates,
+            "colour": ["red", "blue"] * (n // 2),
+            "y": [0, 1] * (n // 2),
+        }
+    )
+
+    result = run_experiment(df, TaskPlan(task="classification", target="y"))
+
+    assert result.feature_names == ["x", "colour"]
+
+
 def test_holdout_must_represent_rare_class():
     df = pd.DataFrame({"x": range(100), "target": [0] * 98 + [1] * 2})
 
     with pytest.raises(DoomValidationError, match="every target class in both sets"):
-        run_experiment(df, TaskPlan(task="classification", target="target"))
+        run_experiment(df, TaskPlan(task="classification", target="target", features=["x"]))
 
 
 def test_three_row_minority_reduces_cv_folds():
     df = pd.DataFrame({"x": range(100), "target": [0] * 97 + [1] * 3})
 
-    result = run_experiment(df, TaskPlan(task="classification", target="target"))
+    plan = TaskPlan(task="classification", target="target", features=["x"])
+    result = run_experiment(df, plan)
 
     assert result.run_metadata.cv_folds == 2
     assert result.warnings == ["Cross-validation folds reduced from 5 to 2."]
@@ -235,7 +258,7 @@ def test_cross_validation_failure_returns_actionable_error():
     df = pd.DataFrame({"x": [float("inf")] * 20, "target": range(20)})
 
     with pytest.raises(DoomValidationError, match="Cross-validation could not run") as captured:
-        run_experiment(df, TaskPlan(task="regression", target="target"))
+        run_experiment(df, TaskPlan(task="regression", target="target", features=["x"]))
 
     assert "finite" in captured.value.hint
 
@@ -409,6 +432,27 @@ def test_clustering_rejects_k_at_or_above_row_count():
 
     with pytest.raises(DoomValidationError, match="maximum k must be smaller"):
         run_clustering(df, plan)
+
+
+@pytest.mark.parametrize("scale", [1e154, 1e200])
+def test_clustering_refuses_values_too_large_to_scale(scale):
+    values = np.random.default_rng(0).normal(size=(40, 2))
+    df = pd.DataFrame({"big": values[:, 0] * scale, "small": values[:, 1]})
+    plan = TaskPlan(task="unsupervised")
+
+    with pytest.raises(DoomValidationError, match="'big' are too large"):
+        run_clustering(df, plan)
+    with pytest.raises(DoomValidationError, match="'big' are too large"):
+        run_hierarchical_clustering(df, plan, k=3)
+
+
+def test_clustering_accepts_large_values_that_do_not_overflow():
+    values = np.random.default_rng(0).normal(size=(40, 2))
+    plain = pd.DataFrame(values, columns=["a", "b"])
+    large = plain.assign(a=plain["a"] * 1e100)
+    plan = TaskPlan(task="unsupervised")
+
+    assert run_clustering(large, plan).labels == run_clustering(plain, plan).labels
 
 
 def test_classification_figures_highlight_baseline_and_render_confusion_matrix():

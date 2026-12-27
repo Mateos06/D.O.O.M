@@ -79,8 +79,20 @@ def _clustering_inputs(
         )
 
     inputs = df[features]
-    if np.isinf(inputs.to_numpy(dtype=float)).any():
+    values = inputs.to_numpy(dtype=float)
+    if np.isinf(values).any():
         raise DoomValidationError("A clustering feature contains infinity.", "Use finite values.")
+    # Scaling and distances square the values. Past about 1e154 that overflows, and the
+    # result is a crash or silently wrong clusters.
+    with np.errstate(over="ignore"):
+        squares = np.nansum(np.square(values), axis=0)
+    too_large = [name for name, total in zip(features, squares, strict=True) if np.isinf(total)]
+    if too_large:
+        names = ", ".join(f"'{name}'" for name in too_large)
+        raise DoomValidationError(
+            f"Values in {names} are too large to cluster.",
+            "Change the unit, for example divide the column by a constant, or leave it out.",
+        )
     warnings = ["Excluded clustering columns: " + ", ".join(excluded) + "."] if excluded else []
     return inputs, profile, warnings
 

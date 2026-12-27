@@ -48,7 +48,7 @@ from doom.contracts import (
     RunMetadata,
     TaskPlan,
 )
-from doom.data import build_preprocessor, leakage_warnings
+from doom.data import build_preprocessor, leakage_warnings, profile_dataset
 from doom.data.profiler import dataset_hash, is_iso_date_text
 
 _CLASSIFICATION_METRICS = {
@@ -78,11 +78,6 @@ def _only_dates() -> DoomValidationError:
     )
 
 
-def _is_id_like(column: str) -> bool:
-    name = column.lower()
-    return name in {"id", "identifier", "uuid"} or name.endswith("_id")
-
-
 def _is_declared_date_column(series: pd.Series, name: str) -> bool:
     """Recognize dates from dtype or column name without inspecting their values."""
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -104,9 +99,10 @@ def _feature_columns(df: pd.DataFrame, plan: TaskPlan) -> tuple[list[str], list[
     if plan.features is not None:
         features = list(plan.features)
     else:
-        features = [
-            column for column in df.columns if column != plan.target and not _is_id_like(column)
-        ]
+        # The same columns the app proposes: none the dataset profile sets aside
+        # (identifiers, row numbers, constant or empty columns, free text, dates).
+        usable = set(profile_dataset(df).feature_schema.usable_features())
+        features = [column for column in df.columns if column in usable and column != plan.target]
 
     invalid = [column for column in features if column not in df.columns]
     if invalid:
@@ -336,7 +332,8 @@ def run_experiment(
     if not features:
         raise _validation(
             "No usable input features remain.",
-            "Choose at least one feature other than the target and identifier columns.",
+            "Choose at least one feature other than the target. Identifier, constant, free-text "
+            "and date columns aren't picked automatically.",
         )
     X = df[features]
     y = df[plan.target]
